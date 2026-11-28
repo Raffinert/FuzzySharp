@@ -11,6 +11,12 @@ internal static class PartialRatioStrategy
     /// </summary>
     public static double Calculate(string input1, string input2)
     {
-        return PartialRatioStrategy<char>.Calculate(input1.AsSpan(), input2.AsSpan());
+        var first = input1.AsSpan();
+        var second = input2.AsSpan();
+        int length = Math.Min(first.Length, second.Length);
+        // Tiny unequal inputs keep their lower-overhead direct edge scan.
+        if (length <= 64 && (length > 8 || first.Length == second.Length))
+            return SingleWordCharPartialRatio.Calculate(first, second);
+        return PartialRatioStrategy<char>.Calculate(first, second);
     }
 }

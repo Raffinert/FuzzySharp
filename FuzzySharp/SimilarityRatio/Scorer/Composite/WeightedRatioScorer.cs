@@ -1,5 +1,7 @@
 ﻿using System;
 
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
+
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
 
 public class WeightedRatioScorer : ScorerBase
@@ -28,15 +30,35 @@ public class WeightedRatioScorer : ScorerBase
         if (lenRatio >= 1.5)
         {
             double partial = Fuzz.PartialRatio(input1, input2) * partialScale;
+            if (partial >= Math.Max(baseRatio, 100 * UnbaseScale * partialScale))
+                return partial;
+            if (TokenSetScorerHelpers.IsRawSingleToken(input1) && TokenSetScorerHelpers.IsRawSingleToken(input2))
+                return Math.Max(baseRatio, partial);
+#if NET6_0_OR_GREATER
+            if (SpanTokenSet.TryWeighted(input1.AsSpan(), input2.AsSpan(), baseRatio, partial, partialScale, out double weighted))
+                return weighted;
+#endif
+            var tokens = new TokenizedPair(input1, input2);
             // Keep the legacy full TokenSort/TokenSet partial branch for compatibility.
-            double partialSor = Fuzz.TokenSortRatio(input1, input2) * UnbaseScale * partialScale;
-            double partialSet = Fuzz.TokenSetRatio(input1, input2) * UnbaseScale * partialScale;
+            double partialSor = tokens.SortScore() * UnbaseScale * partialScale;
+            if (partialSor >= Math.Max(baseRatio, Math.Max(partial, 100 * UnbaseScale * partialScale)))
+                return partialSor;
+            double partialSet = tokens.SetScore() * UnbaseScale * partialScale;
 
             return Math.Max(baseRatio, Math.Max(partial, Math.Max(partialSor, partialSet)));
         }
 
-        double tokenSort = Fuzz.TokenSortRatio(input1, input2) * UnbaseScale;
-        double tokenSet = Fuzz.TokenSetRatio(input1, input2) * UnbaseScale;
+        if (TokenSetScorerHelpers.IsRawSingleToken(input1) && TokenSetScorerHelpers.IsRawSingleToken(input2))
+            return baseRatio;
+#if NET6_0_OR_GREATER
+        if (SpanTokenSet.TryWeighted(input1.AsSpan(), input2.AsSpan(), baseRatio, 0, 1, out double preparedScore))
+            return preparedScore;
+#endif
+        var prepared = new TokenizedPair(input1, input2);
+        double tokenSort = prepared.SortScore() * UnbaseScale;
+        if (tokenSort >= MaxScaledScore)
+            return tokenSort;
+        double tokenSet = prepared.SetScore() * UnbaseScale;
         return Math.Max(baseRatio, Math.Max(tokenSort, tokenSet));
     }
 }

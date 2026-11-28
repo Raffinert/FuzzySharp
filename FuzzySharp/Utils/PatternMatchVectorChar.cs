@@ -7,7 +7,7 @@ namespace Raffinert.FuzzySharp.Utils;
 /// <summary>
 /// PatternMatchVector specialized for char with RapidFuzz-style fast path:
 /// - ASCII/extended-ASCII chars (0..255) stored in a dense array (no hashing)
-/// - Non-ASCII chars stored in a pooled dictionary + pooled dense buffer
+/// - Other chars stored in a pooled open-addressed index table + pooled dense buffer
 ///
 /// Each char maps to a mask of length <see cref="Blocks"/> ulongs.
 /// Bit position indicates where that char occurs in the pattern.
@@ -15,12 +15,18 @@ namespace Raffinert.FuzzySharp.Utils;
 internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 {
     private readonly ArrayPool<ulong> _pool;
-    private DictionarySlimPooled<char, int> _indexMap; // non-ASCII only (1-based), allocated lazily
+    // Non-Latin-1 keys only, allocated lazily: an open-addressed table with
+    // linear probing. A slot holds (index << 16) | key with a 1-based mask
+    // index, so 0 is the empty sentinel. Load stays at most one half.
+    private uint[] _slots;
+    private int _slotMask;
+    private const int InitialSlotCount = 64;
 
-    private readonly ulong[] _fixedData; // Single rental: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
-    private readonly int _asciiMasksOffset;
+    private readonly ulong[] _fixedData; // Single table: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
+    // Offsets are derived rather than stored, keeping the object at 80 bytes.
+    private const int _asciiMasksOffset = 0;
     private readonly int _asciiPresenceOffset;
-    private readonly int _zeroMaskOffset;
+    private int _zeroMaskOffset => _asciiPresenceOffset + 4;
 
     private ulong[] _buffer;     // capacity * blocks for non-ASCII (rented lazily, can grow)
 
@@ -29,6 +35,15 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     private int _next;
 
     private bool _disposed;
+    private readonly bool _threadCached;
+
+    // Fixed tables for patterns up to 4,096 units are kept per thread. They are
+    // returned all-zero by clearing only the entries a pattern populated, so a
+    // new vector needs no 256*blocks clear. Two slots cover the forward and
+    // reversed vectors that partial ratio can hold at the same time.
+    private const int MaxThreadCachedBlocks = 64;
+    [ThreadStatic] private static ulong[] t_fixedData0;
+    [ThreadStatic] private static ulong[] t_fixedData1;
 
     public int Length { get; }
     public int Blocks => _blocks;
@@ -43,17 +58,21 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         _pool = pool ?? ArrayPool<ulong>.Shared;
         _blocks = blocks;
 
-        // Single rental for all fixed-size data:
+        // Single table for all fixed-size data:
         // Layout: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
         int totalFixedSize = (256 * _blocks) + 4 + _blocks;
-        _fixedData = _pool.Rent(totalFixedSize);
-        
-        _asciiMasksOffset = 0;
         _asciiPresenceOffset = 256 * _blocks;
-        _zeroMaskOffset = _asciiPresenceOffset + 4;
 
-        // Clear all fixed data
-        Array.Clear(_fixedData, 0, totalFixedSize);
+        if (pool == null && blocks <= MaxThreadCachedBlocks)
+        {
+            _fixedData = TakeCleanFixedData(totalFixedSize);
+            _threadCached = true;
+        }
+        else
+        {
+            _fixedData = _pool.Rent(totalFixedSize);
+            Array.Clear(_fixedData, 0, totalFixedSize);
+        }
 
         // Non-ASCII state is allocated on first use so ASCII-only patterns avoid
         // an extra object allocation and three pool operations.
@@ -162,22 +181,36 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddNonAsciiBit(char key, int block, ulong bit)
     {
-        if (_indexMap == null)
+        if (_slots == null)
         {
             InitializeNonAsciiStorage();
         }
 
-        ref int index = ref _indexMap!.GetOrAddValueRef(key);
-
-        if (index == 0)
+        int slot = Slot(key, _slotMask);
+        int index;
+        while (true)
         {
-            if (_next >= _capacity)
-                GrowBuffer();
+            uint entry = _slots[slot];
+            if (entry == 0)
+            {
+                if (_next >= _capacity)
+                    GrowBuffer();
 
-            index = ++_next;
+                index = ++_next;
+                _slots[slot] = ((uint)index << 16) | key;
 
-            // Clear this character's slice once
-            Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
+                // Clear this character's slice once
+                Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
+                if (2 * _next > _slotMask + 1)
+                    GrowSlots();
+                break;
+            }
+            if ((char)entry == key)
+            {
+                index = (int)(entry >> 16);
+                break;
+            }
+            slot = (slot + 1) & _slotMask;
         }
 
         _buffer[(index - 1) * _blocks + block] |= bit;
@@ -187,7 +220,51 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     {
         _buffer = _pool.Rent(_capacity * _blocks);
         // Intentionally do not clear the entire buffer. Each new key slice is cleared once.
-        _indexMap = new DictionarySlimPooled<char, int>(_capacity);
+        _slots = ArrayPool<uint>.Shared.Rent(InitialSlotCount);
+        Array.Clear(_slots, 0, InitialSlotCount);
+        _slotMask = InitialSlotCount - 1;
+    }
+
+    private void GrowSlots()
+    {
+        int count = 2 * (_slotMask + 1);
+        uint[] old = _slots;
+        int oldCount = _slotMask + 1;
+        uint[] slots = ArrayPool<uint>.Shared.Rent(count);
+        Array.Clear(slots, 0, count);
+        int mask = count - 1;
+        for (int i = 0; i < oldCount; i++)
+        {
+            uint entry = old[i];
+            if (entry == 0) continue;
+            int slot = Slot((char)entry, mask);
+            while (slots[slot] != 0) slot = (slot + 1) & mask;
+            slots[slot] = entry;
+        }
+        ArrayPool<uint>.Shared.Return(old);
+        _slots = slots;
+        _slotMask = mask;
+    }
+
+    // Fibonacci hashing spreads consecutive code points (one script) apart.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Slot(char key, int mask) => (int)((key * 0x9E3779B9u) >> 15) & mask;
+
+    /// <summary>1-based mask index of a non-Latin-1 key, or 0.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int FindNonAscii(char key)
+    {
+        uint[] slots = _slots;
+        if (slots == null) return 0;
+        int mask = _slotMask;
+        int slot = Slot(key, mask);
+        while (true)
+        {
+            uint entry = slots[slot];
+            if (entry == 0) return 0;
+            if ((char)entry == key) return (int)(entry >> 16);
+            slot = (slot + 1) & mask;
+        }
     }
 
 
@@ -212,7 +289,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             return false;
         }
 
-        if (_indexMap != null && _indexMap.TryGetValue(key, out int index))
+        int index = FindNonAscii(key);
+        if (index != 0)
         {
             mask = new ReadOnlySpan<ulong>(_buffer, (index - 1) * _blocks, _blocks);
             return true;
@@ -234,7 +312,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             return new ReadOnlySpan<ulong>(_fixedData, _asciiMasksOffset + (key * _blocks), _blocks);
         }
 
-        if (_indexMap != null && _indexMap.TryGetValue(key, out int index))
+        int index = FindNonAscii(key);
+        if (index != 0)
         {
             return new ReadOnlySpan<ulong>(_buffer, (index - 1) * _blocks, _blocks);
         }
@@ -264,7 +343,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             return (_fixedData[_asciiPresenceOffset + presenceIndex] & (1UL << presenceOffset)) != 0;
         }
 
-        return _indexMap != null && _indexMap.ContainsKey(key);
+        return FindNonAscii(key) != 0;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -282,18 +361,171 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         _capacity = newCapacity;
     }
 
+    /// <summary>
+    /// LCS length of the pattern and <paramref name="text"/>, with direct mask
+    /// access instead of a per-symbol interface call. T must be char.
+    /// </summary>
+    internal int Similarity<T>(ReadOnlySpan<T> text)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+        if (Length == 0) return 0;
+
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        int tail = Length & 63;
+        ulong lastMask = tail == 0 ? ulong.MaxValue : (1UL << tail) - 1;
+
+        if (blocks == 1)
+        {
+            ulong s = lastMask;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong matches;
+                if (key <= 255u) matches = data[key];
+                else if (!TryGetNonAsciiOffset(key, out int offset)) continue;
+                else matches = _buffer[offset];
+                ulong u = s & matches;
+                s = unchecked((s + u) | (s - u));
+            }
+            return Polyfill.PopCount(~s & lastMask);
+        }
+
+        if (blocks == 2)
+        {
+            ulong s0 = ulong.MaxValue, s1 = lastMask;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong m0, m1;
+                if (key <= 255u)
+                {
+                    m0 = data[2 * key];
+                    m1 = data[2 * key + 1];
+                }
+                else if (!TryGetNonAsciiOffset(key, out int offset)) continue;
+                else
+                {
+                    m0 = _buffer[offset];
+                    m1 = _buffer[offset + 1];
+                }
+
+                // Same update as LongestCommonSubsequence.AdvanceMultiWordRow.
+                ulong u0 = s0 & m0;
+                ulong t0 = unchecked(s0 + u0);
+                ulong carry = LongestCommonSubsequence.AddCarry(s0, u0, t0);
+                s0 = t0 | (s0 & ~u0);
+
+                ulong u1 = s1 & m1;
+                s1 = unchecked(s1 + u1 + carry) | (s1 & ~u1);
+            }
+            return Polyfill.PopCount(~s0) + Polyfill.PopCount(~s1 & lastMask);
+        }
+
+        ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(blocks) : null;
+        Span<ulong> state = rented == null ? stackalloc ulong[blocks] : rented.AsSpan(0, blocks);
+        try
+        {
+            state.Fill(ulong.MaxValue);
+            state[blocks - 1] = lastMask;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ReadOnlySpan<ulong> matches;
+                if (key <= 255u)
+                {
+                    // An absent symbol leaves the row unchanged.
+                    if ((data[_asciiPresenceOffset + (key >> 6)] & (1UL << (key & 63))) == 0) continue;
+                    matches = new ReadOnlySpan<ulong>(data, key * blocks, blocks);
+                }
+                else if (!TryGetNonAsciiOffset(key, out int offset)) continue;
+                else matches = new ReadOnlySpan<ulong>(_buffer, offset, blocks);
+
+                LongestCommonSubsequence.AdvanceMultiWordRow(state, matches);
+            }
+            return LongestCommonSubsequence.CountZeroBits(state, Length);
+        }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<ulong>.Shared.Return(rented);
+        }
+    }
+
+    // Reinterprets a char element of a generic span; callers check T == char.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static char At<T>(ReadOnlySpan<T> text, int index) =>
+#if NETSTANDARD2_1
+        // No Unsafe in this surface; .NET Core JITs elide this box for T == char.
+        (char)(object)text[index];
+#else
+        Unsafe.As<T, char>(ref Unsafe.AsRef(in text[index]));
+#endif
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryGetNonAsciiOffset(char key, out int offset)
+    {
+        int index = FindNonAscii(key);
+        offset = (index - 1) * _blocks;
+        return index != 0;
+    }
+
+    private static ulong[] TakeCleanFixedData(int size)
+    {
+        ulong[] data = t_fixedData0;
+        if (data != null && data.Length >= size)
+        {
+            t_fixedData0 = null;
+            return data;
+        }
+        data = t_fixedData1;
+        if (data != null && data.Length >= size)
+        {
+            t_fixedData1 = null;
+            return data;
+        }
+
+        // Round the block count up to a power of two so growing pattern sizes
+        // allocate at most a few tables per thread.
+        int blocks = 1;
+        while (256 * blocks + 4 + blocks < size) blocks <<= 1;
+        return new ulong[256 * blocks + 4 + blocks];
+    }
+
+    private void ReturnCleanFixedData()
+    {
+        ulong[] data = _fixedData;
+        // Only populated Latin-1 entries were written; the zero mask never is.
+        for (int word = 0; word < 4; word++)
+        {
+            ref ulong presenceWord = ref data[_asciiPresenceOffset + word];
+            ulong presence = presenceWord;
+            while (presence != 0)
+            {
+                int key = (word << 6) + Polyfill.PopCount((presence & unchecked(0UL - presence)) - 1);
+                Array.Clear(data, _asciiMasksOffset + key * _blocks, _blocks);
+                presence &= presence - 1;
+            }
+            presenceWord = 0;
+        }
+
+        if (t_fixedData0 == null) t_fixedData0 = data;
+        else if (t_fixedData1 == null) t_fixedData1 = data;
+        else if (t_fixedData0.Length < data.Length) t_fixedData0 = data;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
+        _disposed = true;
 
-        _pool.Return(_fixedData);
+        if (_threadCached) ReturnCleanFixedData();
+        else _pool.Return(_fixedData);
 
-        if (_indexMap != null)
+        if (_slots != null)
         {
-            _indexMap.Dispose();
+            ArrayPool<uint>.Shared.Return(_slots);
             _pool.Return(_buffer);
         }
-
-        _disposed = true;
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## v6.0.4
+
+- Added stack-backed character masks for short `Ratio` and score-only `PartialRatio` calls, retaining generic alignment and multiword search behavior.
+- Avoided partial-ratio window searches when the inputs have disjoint alphabets, including unequal-length inputs.
+- Skipped `PartialRatio` prefix/suffix scans when the exact scores of the outer windows prove that no edge can beat the best window.
+- Added a direct character LCS kernel (register state for one and two words, branch-free word carry), per-thread clean pattern tables and an open-addressed index for non-Latin-1 symbols, speeding up long `Ratio`, `TokenSetRatio` and `PartialRatio` and removing a dictionary allocation per pattern.
+- Replaced the partial-ratio window lists with the existing pooled scores buffer and skipped stack zero-initialization on short Unicode scoring paths.
+- Added exact upper-bound exits to stateless and cached weighted scoring, plus single-token shortcuts.
+- Reused token preparation in weighted scoring; on .NET 6 and later, small built-in token sets use spans while preserving whitespace and culture-sensitive sorting semantics.
+- Added randomized Unicode, hash-collision, culture, allocation and distant-window regression tests, and optional three-way benchmarks against a pinned FuzzySharp revision and Lodestar.
+
 ## v6.0.3
 
 - Accelerated `PartialRatio` prefix and suffix scoring with incremental bit-parallel LCS rows while preserving full-window search and alignment tie ordering.

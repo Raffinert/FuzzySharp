@@ -1,0 +1,191 @@
+using System;
+using System.Linq;
+using Raffinert.FuzzySharp.Utils;
+using Xunit;
+
+namespace Raffinert.FuzzySharp.Test.FuzzyTests;
+
+// The char pattern vector has a direct LCS kernel (one, two and N words) and a
+// per-thread fixed table that is returned clean by clearing populated entries.
+public class CharVectorKernelTests
+{
+    private static readonly string[] Alphabets =
+    {
+        "abcdefgh",
+        "\0aéÿ",              // NUL and Latin-1 upper half
+        "abґє漢字éΩ",              // mixed BMP
+        "😀😁x" // surrogate units
+    };
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(129)]
+    [InlineData(192)]
+    [InlineData(257)]
+    [InlineData(4096)]
+    [InlineData(4097)] // above the per-thread cache: pooled table and pooled row state
+    public void SimilarityMatchesDynamicProgramming(int length)
+    {
+        var random = new Random(4241 + length);
+        foreach (string alphabet in Alphabets)
+        {
+            string pattern = RandomText(random, alphabet, length);
+            int textLength = length > 1000 ? 300 : length * 2 + 5;
+            string text = RandomText(random, alphabet + "zZ", textLength);
+            int expected = ReferenceLcs(pattern, text);
+
+            Assert.Equal(expected, LongestCommonSubsequence.Similarity(pattern.AsSpan(), text.AsSpan()));
+            using var vector = PatternMatchVector.Create(pattern.AsSpan());
+            Assert.Equal(expected, LongestCommonSubsequence.BlockSimilarity(vector, text.AsSpan()));
+        }
+    }
+
+    [Fact]
+    public void ThreadCachedTablesAreReturnedClean()
+    {
+        // Populate many Latin-1 symbols, then check a vector with other symbols
+        // and other block counts sees none of them.
+        string wide = new string(Enumerable.Range(0, 256).Select(i => (char)i).ToArray());
+        for (int round = 0; round < 3; round++)
+        {
+            using (var first = PatternMatchVector.Create(wide.AsSpan())) { }
+            using (var nested1 = PatternMatchVector.Create((wide + wide).AsSpan()))
+            using (var nested2 = PatternMatchVector.Create(wide.AsSpan(0, 130)))
+            using (var nested3 = PatternMatchVector.Create(wide.AsSpan(0, 70)))
+            {
+                Assert.True(nested3.ContainsKey((char)69));
+                Assert.False(nested3.ContainsKey((char)70));
+            }
+
+            foreach (int length in new[] { 1, 64, 65, 128, 200, 1024 })
+            {
+                string pattern = new string('Ω', length);
+                using var vector = PatternMatchVector.Create(pattern.AsSpan());
+                for (int symbol = 0; symbol < 256; symbol++)
+                {
+                    Assert.False(vector.ContainsKey((char)symbol));
+                    Assert.True(vector.GetOrZero((char)symbol).ToArray().All(word => word == 0));
+                }
+                Assert.Equal(0, LongestCommonSubsequence.BlockSimilarity(vector, wide.AsSpan()));
+                Assert.Equal(length, LongestCommonSubsequence.BlockSimilarity(vector, pattern.AsSpan()));
+            }
+        }
+    }
+
+    [Fact]
+    public void DoubleDisposeDoesNotShareATable()
+    {
+        var vector = PatternMatchVector.Create("abc".PadRight(100, 'x').AsSpan());
+        vector.Dispose();
+        vector.Dispose();
+
+        using var first = PatternMatchVector.Create(new string('a', 100).AsSpan());
+        using var second = PatternMatchVector.Create(new string('b', 100).AsSpan());
+        Assert.True(first.ContainsKey('a'));
+        Assert.False(first.ContainsKey('b'));
+        Assert.True(second.ContainsKey('b'));
+        Assert.False(second.ContainsKey('a'));
+        Assert.Throws<ObjectDisposedException>(() => vector.ContainsKey('a'));
+        Assert.Throws<ObjectDisposedException>(() => LongestCommonSubsequence.BlockSimilarity(vector, "a".AsSpan()));
+    }
+
+    [Fact]
+    public void ReversedVectorsStayIndependentOfCachedTables()
+    {
+        var random = new Random(77);
+        for (int sample = 0; sample < 6; sample++)
+        {
+            string pattern = RandomText(random, "abcdeΩ", 65 + sample * 23);
+            string text = RandomText(random, "abcdeΩz", pattern.Length * 3);
+            double expected = ReferencePartial(pattern, text);
+            Assert.Equal(expected, Fuzz.PartialRatio(pattern, text), 12);
+            Assert.Equal(expected, Fuzz.PartialRatio(text, pattern), 12);
+        }
+    }
+
+    // Non-Latin-1 symbols use an open-addressed table that grows at half load;
+    // the mask buffer grows independently. Strides spread keys across scripts.
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(31, 7)]
+    [InlineData(32, 7)]
+    [InlineData(33, 7)]
+    [InlineData(100, 64)]   // stride equal to the initial table size
+    [InlineData(2000, 13)]
+    [InlineData(5000, 1)]
+    public void NonLatinIndexTableMatchesDynamicProgramming(int distinct, int stride)
+    {
+        var random = new Random(distinct * 31 + stride);
+        var symbols = Enumerable.Range(0, distinct).Select(i => (char)(0x0100 + i * stride)).ToArray();
+        var absent = Enumerable.Range(0, 50).Select(i => (char)(0x0100 + (distinct + i) * stride + stride / 2 + 1)).ToArray();
+        string pattern = new string(symbols.OrderBy(_ => random.Next()).ToArray());
+        if (pattern.Length > 600) pattern = pattern.Substring(0, 300) + pattern.Substring(pattern.Length - 300);
+        string text = new string(Enumerable.Range(0, 400)
+            .Select(_ => random.Next(4) == 0 ? absent[random.Next(absent.Length)] : pattern[random.Next(pattern.Length)])
+            .ToArray());
+
+        using var vector = PatternMatchVector.Create(pattern.AsSpan());
+        Assert.Equal(ReferenceLcs(pattern, text), LongestCommonSubsequence.BlockSimilarity(vector, text.AsSpan()));
+        foreach (char symbol in pattern)
+            Assert.True(vector.ContainsKey(symbol));
+        foreach (char symbol in absent)
+            Assert.Equal(pattern.IndexOf(symbol) >= 0, vector.ContainsKey(symbol));
+        Assert.Equal(ReferenceLcs(pattern, text), LongestCommonSubsequence.Similarity(pattern.AsSpan(), text.AsSpan()));
+    }
+
+    [Theory]
+    [InlineData(typeof(Raffinert.FuzzySharp.SimilarityRatio.Strategy.SingleWordCharPartialRatio), "Calculate")]
+    [InlineData(typeof(Raffinert.FuzzySharp.SimilarityRatio.Strategy.SingleWordCharPartialRatio), "EqualUnicode")]
+    [InlineData(typeof(SingleWordCharPattern), "SimilarityUnicode")]
+    public void ShortScorerStackBuffersSkipZeroInit(Type type, string method)
+    {
+        var info = type.GetMethod(method, System.Reflection.BindingFlags.Static
+            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        Assert.NotNull(info);
+        Assert.False(info.GetMethodBody().InitLocals);
+    }
+
+    private static string RandomText(Random random, string alphabet, int length) =>
+        new string(Enumerable.Range(0, length).Select(_ => alphabet[random.Next(alphabet.Length)]).ToArray());
+
+    private static int ReferenceLcs(string a, string b)
+    {
+        var row = new int[b.Length + 1];
+        foreach (char x in a)
+        {
+            int diagonal = 0;
+            for (int j = 0; j < b.Length; j++)
+            {
+                int above = row[j + 1];
+                row[j + 1] = x == b[j] ? diagonal + 1 : Math.Max(above, row[j]);
+                diagonal = above;
+            }
+        }
+        return row[b.Length];
+    }
+
+    private static double Ratio(string a, string b)
+    {
+        int total = a.Length + b.Length;
+        return 100 * (1.0 - (total - 2 * ReferenceLcs(a, b)) / (double)total);
+    }
+
+    // Exhaustive partial ratio for a shorter pattern: every window and edge.
+    private static double ReferencePartial(string pattern, string text)
+    {
+        double best = 0;
+        for (int i = 0; i + pattern.Length <= text.Length; i++)
+            best = Math.Max(best, Ratio(pattern, text.Substring(i, pattern.Length)));
+        for (int length = 1; length < pattern.Length; length++)
+        {
+            best = Math.Max(best, Ratio(pattern, text.Substring(0, length)));
+            best = Math.Max(best, Ratio(pattern, text.Substring(text.Length - length)));
+        }
+        return best;
+    }
+}

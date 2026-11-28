@@ -1,4 +1,8 @@
 #if LODESTAR_COMPARISON
+#if FUZZYSHARP_PERFORMANCE_BASELINE
+extern alias baseline;
+using BeforeLibrary = baseline::Raffinert.FuzzySharp;
+#endif
 using BenchmarkDotNet.Attributes;
 using Rival = Lodestar.Fuzzy.Fuzz;
 
@@ -66,12 +70,26 @@ public static class LodestarComparisonData
             var (a, b) = Inputs(scenario);
             double ours = Score(false, operation, a, b), theirs = Score(true, operation, a, b);
             bool same = Math.Abs(ours - theirs) <= 1e-9;
+#if FUZZYSHARP_PERFORMANCE_BASELINE
+            if (ours != Before(operation, a, b))
+                throw new InvalidOperationException($"Baseline score changed: {scenario}/{operation}");
+#endif
             comparisons++;
             Console.WriteLine(FormattableString.Invariant($"{scenario},{operation},{ours:R},{theirs:R},{same}"));
             if (!same) differences++;
         }
         Console.Error.WriteLine($"Verified {comparisons} pairs; score differences: {differences}. Different scores are refused by benchmark setup.");
     }
+
+#if FUZZYSHARP_PERFORMANCE_BASELINE
+    public static double Before(LodestarOperation operation, string a, string b) => operation switch
+    {
+        LodestarOperation.Ratio => BeforeLibrary.Fuzz.Ratio(a, b),
+        LodestarOperation.PartialRatio => BeforeLibrary.Fuzz.PartialRatio(a, b),
+        LodestarOperation.TokenSetRatio => BeforeLibrary.Fuzz.TokenSetRatio(a, b),
+        _ => BeforeLibrary.Fuzz.WeightedRatio(a, b)
+    };
+#endif
 }
 
 [MemoryDiagnoser]
@@ -93,11 +111,18 @@ public class LodestarComparisonBenchmarks
     {
         (_a, _b) = LodestarComparisonData.Inputs(Scenario);
         double ours = Raffinert(), theirs = Lodestar();
+#if FUZZYSHARP_PERFORMANCE_BASELINE
+        if (ours != Before())
+            throw new InvalidOperationException($"Baseline score mismatch: {Scenario}/{Operation}");
+#endif
         if (Math.Abs(ours - theirs) > 1e-9)
             throw new InvalidOperationException($"Score mismatch: {Scenario}/{Operation}: {ours:R} vs {theirs:R}");
     }
 
     [Benchmark] public double Raffinert() => LodestarComparisonData.Score(false, Operation, _a, _b);
     [Benchmark(Baseline = true)] public double Lodestar() => LodestarComparisonData.Score(true, Operation, _a, _b);
+#if FUZZYSHARP_PERFORMANCE_BASELINE
+    [Benchmark] public double Before() => LodestarComparisonData.Before(Operation, _a, _b);
+#endif
 }
 #endif

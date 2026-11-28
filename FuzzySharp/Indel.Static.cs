@@ -22,7 +22,13 @@ public sealed partial class Indel
         SequenceUtils.TrimCommonAffix(ref s1, ref s2);
         SequenceUtils.SwapIfSourceIsLonger(ref s1, ref s2);
 
-        var distance = DistanceImpl(s1, s2);
+        int distance;
+        if (s1.Length == 0)
+            distance = s2.Length;
+        else if (s1.Length <= 64)
+            distance = s1.Length + s2.Length - 2 * SingleWordCharPattern.Similarity(s1, s2);
+        else
+            distance = DistanceImpl(s1, s2);
         var normalizedDistance = maximum == 0 ? 0 : distance / (double)maximum;
         var normalizedSimilarity = 1 - normalizedDistance;
 

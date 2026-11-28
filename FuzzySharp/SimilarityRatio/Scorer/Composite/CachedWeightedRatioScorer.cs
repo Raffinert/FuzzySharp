@@ -46,13 +46,19 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
         if (lenRatio >= 1.5)
         {
             double partial = Fuzz.PartialRatio(_input1, input2) * partialScale;
+            if (partial >= Math.Max(baseRatio, 100 * UnbaseScale * partialScale))
+                return partial;
             double partialSor = _tokenSortScorer.Score(input2) * UnbaseScale * partialScale;
+            if (partialSor >= Math.Max(baseRatio, Math.Max(partial, 100 * UnbaseScale * partialScale)))
+                return partialSor;
             double partialSet = _tokenSetScorer.Score(input2) * UnbaseScale * partialScale;
 
             return Math.Max(baseRatio, Math.Max(partial, Math.Max(partialSor, partialSet)));
         }
 
         double tokenSort = _tokenSortScorer.Score(input2) * UnbaseScale;
+        if (tokenSort >= MaxScaledScore)
+            return tokenSort;
         double tokenSet = _tokenSetScorer.Score(input2) * UnbaseScale;
         return Math.Max(baseRatio, Math.Max(tokenSort, tokenSet));
     }
