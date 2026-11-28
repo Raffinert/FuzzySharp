@@ -98,6 +98,21 @@ public class CharFastPathTests
     }
 
 #if NET8_0_OR_GREATER
+    // A long text whose first window matches must not rent per-window queue
+    // space: only the scores buffer (windowCount ints) and a small queue.
+    [Fact]
+    public void LongTextWithImmediateMatchRentsOnlyTheScoresBuffer()
+    {
+        string pattern = new string(Enumerable.Range(0, 65).Select(i => (char)('a' + i % 26)).ToArray());
+        string text = pattern + new string('!', 1_000_000);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(100, Fuzz.PartialRatio(pattern, text));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        // A cold pool allocates the 4 MB scores bucket; five times windowCount
+        // ints would instead land in the 32 MB bucket.
+        Assert.InRange(allocated, 0, 5_000_000);
+    }
+
     [Theory]
     [InlineData("the quick brown fox jumps over the lazy dog", "the lazy dog jumps over the quick brown fox")]
     [InlineData("абвгґдеєжзиіїйклм", "млкйїіизжєедґгвба")]

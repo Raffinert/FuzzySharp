@@ -223,6 +223,26 @@ public class LcsOptimizationTests
         AssertWindowAlignment(pattern, text, expected);
     }
 
+    // Equal window distances defeat interval pruning, so the breadth-first
+    // search queues close to windowCount windows on its deepest levels. This
+    // fills both the queue shared with the scores (<= 256 windows) and the
+    // separate growing queue, and a single shared symbol must still be found.
+    [Theory]
+    [InlineData(9, 120, 60)]
+    [InlineData(9, 265, 7)]
+    [InlineData(9, 265, 130)]
+    [InlineData(9, 265, 258)]
+    [InlineData(33, 289, 150)]
+    [InlineData(9, 2000, 1000)]
+    [InlineData(65, 700, 333)]
+    public void PartialRatioWindowQueueSurvivesUnprunedLevels(int length, int textLength, int position)
+    {
+        var pattern = Enumerable.Range(1, length).ToArray();
+        var text = new int[textLength];
+        text[position] = length / 2 + 1;
+        AssertWindowAlignment(pattern, text, ReferencePartialRatio(pattern, text));
+    }
+
     // Edge scans are skipped when the outer windows bound their LCS below the
     // best window. Best alignments on, or just past, either edge must survive.
     [Theory]

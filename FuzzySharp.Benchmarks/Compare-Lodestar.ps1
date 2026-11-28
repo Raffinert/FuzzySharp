@@ -13,7 +13,9 @@ param(
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
-if ($WarmupCount -le 0) { $WarmupCount = if ($DefaultJit) { 20 } else { 5 } }
+# Under default JIT, millisecond-scale 1024-unit workloads tier up in several
+# stages and need about 50 warmups (CharFastPaths-README, Default JIT section).
+if ($WarmupCount -le 0) { $WarmupCount = if ($DefaultJit) { 50 } else { 5 } }
 $repo = Split-Path -Parent $PSScriptRoot
 $revision = '52d30eae62e4222014d789d30dd0de8c5e07bb4d'
 $source = Join-Path $repo 'artifacts/lodestar-source'

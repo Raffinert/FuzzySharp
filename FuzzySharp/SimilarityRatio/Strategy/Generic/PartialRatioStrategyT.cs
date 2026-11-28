@@ -143,23 +143,53 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
             int windowCount = len2 - len1;
             int cutoffDist = (int)Math.Ceiling(maximum * (1.0 - cutoff));
             int bestDist = int.MaxValue;
-            // One rental holds the scores and two breadth-first window levels.
-            // Windows of a level have disjoint interiors and width >= 1, so a
-            // level never holds more than windowCount (first, second) pairs.
-            int[] scores = ArrayPool<int>.Shared.Rent(checked(5 * windowCount));
+            // Two breadth-first window levels of (first, second) pairs share one
+            // queue. Windows of a level have disjoint interiors and width >= 1, so
+            // a level holds fewer than windowCount pairs. Few windows: the queue
+            // follows the scores in their rental (at most ~5 KB, one rent). Many
+            // windows: a separate queue grows with the windows actually queued,
+            // so a long text whose first windows settle the search stays small.
+            // Locals are kept to a minimum here: one more and the JIT stops
+            // inlining this method, losing the vector's exact type (~30 ns on
+            // 8-unit patterns).
+            int[] scores = ArrayPool<int>.Shared.Rent(
+                windowCount <= SharedQueueMaxWindows ? 5 * windowCount : windowCount);
+            int[] queueRental = null;
 
             Polyfill.ArrayFill(scores, int.MaxValue, 0, windowCount);
 
             try
             {
-                Span<int> windows = scores.AsSpan(windowCount, 2 * windowCount);
-                Span<int> newWindows = scores.AsSpan(3 * windowCount, 2 * windowCount);
+                Span<int> windows, newWindows;
+                if (windowCount <= SharedQueueMaxWindows)
+                {
+                    windows = scores.AsSpan(windowCount, 2 * windowCount);
+                    newWindows = scores.AsSpan(3 * windowCount, 2 * windowCount);
+                }
+                else
+                {
+                    queueRental = ArrayPool<int>.Shared.Rent(4 * InitialWindowPairs);
+                    windows = queueRental.AsSpan(0, 2 * InitialWindowPairs);
+                    newWindows = queueRental.AsSpan(2 * InitialWindowPairs, 2 * InitialWindowPairs);
+                }
                 windows[0] = 0;
                 windows[1] = windowCount - 1;
                 int windowsCount = 1;
 
                 while (windowsCount > 0)
                 {
+                    // Each window splits into at most two, and a level holds
+                    // fewer than windowCount pairs, so the next level fits in
+                    // min(2 * windowsCount, windowCount) pairs. A shared queue
+                    // already has windowCount pairs per level and never grows.
+                    if (Math.Min(4 * windowsCount, 2 * windowCount) > newWindows.Length)
+                    {
+                        queueRental = GrowWindowQueue(windows.Slice(0, 2 * windowsCount),
+                            newWindows.Length, windowCount, queueRental);
+                        windows = queueRental.AsSpan(0, queueRental.Length / 4 * 2);
+                        newWindows = queueRental.AsSpan(queueRental.Length / 4 * 2, queueRental.Length / 4 * 2);
+                    }
+
                     int newWindowsCount = 0;
                     for (int w = 0; w < windowsCount; w++)
                     {
@@ -242,6 +272,8 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
             }
             finally
             {
+                if (queueRental != null)
+                    ArrayPool<int>.Shared.Return(queueRental);
                 ArrayPool<int>.Shared.Return(scores);
             }
         }
@@ -296,6 +328,31 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         res.Score *= 100.0;
 
         return res;
+    }
+
+    // Pairs per level in the initial separate window queue (64 ints in all).
+    private const int InitialWindowPairs = 16;
+
+    // Up to this many windows the queue shares the scores rental (at most
+    // ~5 KB): one rent instead of two on short texts.
+    private const int SharedQueueMaxWindows = 256;
+
+    /// <summary>
+    /// Moves the current window level (its next level is still empty) into a
+    /// queue whose two levels each hold at least the next level's possible
+    /// pairs, doubling the previous level capacity. The caller lays the levels
+    /// out by the rental's length, a multiple of four, so it needs no locals.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int[] GrowWindowQueue(ReadOnlySpan<int> windows, int levelLength, int windowCount, int[] oldRental)
+    {
+        int nextPairs = Math.Min(windows.Length, windowCount); // two per current window
+        int pairs = Math.Max(nextPairs, Math.Min(levelLength, windowCount));
+        int[] larger = ArrayPool<int>.Shared.Rent(checked(4 * pairs));
+        windows.CopyTo(larger);
+        if (oldRental != null)
+            ArrayPool<int>.Shared.Return(oldRental);
+        return larger;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

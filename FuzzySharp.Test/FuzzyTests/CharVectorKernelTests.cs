@@ -123,8 +123,11 @@ public class CharVectorKernelTests
         var random = new Random(distinct * 31 + stride);
         var symbols = Enumerable.Range(0, distinct).Select(i => (char)(0x0100 + i * stride)).ToArray();
         var absent = Enumerable.Range(0, 50).Select(i => (char)(0x0100 + (distinct + i) * stride + stride / 2 + 1)).ToArray();
+        // The whole pattern goes into the vector, so the index really grows to
+        // `distinct` keys (5,000 needs eight doublings of the 64-slot table).
         string pattern = new string(symbols.OrderBy(_ => random.Next()).ToArray());
-        if (pattern.Length > 600) pattern = pattern.Substring(0, 300) + pattern.Substring(pattern.Length - 300);
+        Assert.Equal(distinct, pattern.Distinct().Count());
+        Assert.DoesNotContain(pattern, symbol => absent.Contains(symbol));
         string text = new string(Enumerable.Range(0, 400)
             .Select(_ => random.Next(4) == 0 ? absent[random.Next(absent.Length)] : pattern[random.Next(pattern.Length)])
             .ToArray());
@@ -134,7 +137,7 @@ public class CharVectorKernelTests
         foreach (char symbol in pattern)
             Assert.True(vector.ContainsKey(symbol));
         foreach (char symbol in absent)
-            Assert.Equal(pattern.IndexOf(symbol) >= 0, vector.ContainsKey(symbol));
+            Assert.False(vector.ContainsKey(symbol));
         Assert.Equal(ReferenceLcs(pattern, text), LongestCommonSubsequence.Similarity(pattern.AsSpan(), text.AsSpan()));
     }
 
