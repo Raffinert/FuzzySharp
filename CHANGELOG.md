@@ -7,6 +7,8 @@
 - Skipped `PartialRatio` prefix/suffix scans when the exact scores of the outer windows prove that no edge can beat the best window.
 - Added a direct character LCS kernel (register state for one and two words, branch-free word carry), per-thread clean pattern tables and an open-addressed index for non-Latin-1 symbols, speeding up long `Ratio`, `TokenSetRatio` and `PartialRatio` and removing a dictionary allocation per pattern.
 - Replaced the partial-ratio window lists with the existing pooled scores buffer and skipped stack zero-initialization on short Unicode scoring paths.
+- `PartialRatio` returns 100 at once when the shorter string occurs in the longer one (ordinal), before building masks or renting buffers.
+- Cached weighted scoring skips token sort/set work when both the query and the candidate are single tokens, as stateless scoring already did; cached token-set scoring returns 0 for an empty query without splitting the candidate.
 - Added exact upper-bound exits to stateless and cached weighted scoring, plus single-token shortcuts.
 - Reused token preparation in weighted scoring; on .NET 6 and later, small built-in token sets use spans while preserving whitespace and culture-sensitive sorting semantics.
 - Added randomized Unicode, hash-collision, culture, allocation and distant-window regression tests, and optional three-way benchmarks against a pinned FuzzySharp revision and Lodestar.

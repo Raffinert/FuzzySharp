@@ -15,11 +15,16 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
     private readonly string _input1;
     private readonly CachedTokenSortScorer _tokenSortScorer;
     private readonly CachedTokenSetScorer _tokenSetScorer;
+    // A query without whitespace is one token. Against a one-token candidate,
+    // token sort and token set both reduce to the base ratio, which their 0.95
+    // (and partial) scaling cannot exceed, as in WeightedRatioScorer.
+    private readonly bool _input1IsSingleToken;
     private bool _disposed;
 
     public CachedWeightedRatioScorer(string input1)
     {
         _input1 = input1;
+        _input1IsSingleToken = TokenSetScorerHelpers.IsRawSingleToken(input1);
         _strategy = new CachedDefaultRatioStrategy(input1);
         _baseRatioScorer = new CachedDefaultRatioScorer(_strategy);
         _tokenSortScorer = new CachedTokenSortScorer(_input1);
@@ -48,6 +53,8 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
             double partial = Fuzz.PartialRatio(_input1, input2) * partialScale;
             if (partial >= Math.Max(baseRatio, 100 * UnbaseScale * partialScale))
                 return partial;
+            if (_input1IsSingleToken && TokenSetScorerHelpers.IsRawSingleToken(input2))
+                return Math.Max(baseRatio, partial);
             double partialSor = _tokenSortScorer.Score(input2) * UnbaseScale * partialScale;
             if (partialSor >= Math.Max(baseRatio, Math.Max(partial, 100 * UnbaseScale * partialScale)))
                 return partialSor;
@@ -56,6 +63,8 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
             return Math.Max(baseRatio, Math.Max(partial, Math.Max(partialSor, partialSet)));
         }
 
+        if (_input1IsSingleToken && TokenSetScorerHelpers.IsRawSingleToken(input2))
+            return baseRatio;
         double tokenSort = _tokenSortScorer.Score(input2) * UnbaseScale;
         if (tokenSort >= MaxScaledScore)
             return tokenSort;
