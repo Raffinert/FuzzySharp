@@ -1,4 +1,4 @@
-﻿using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Attributes;
 using Raffinert.FuzzySharp.Benchmarks.Utils;
 using FastLevenshtein = Fastenshtein.Levenshtein;
 using FuzzLevenshtein = Raffinert.FuzzySharp.Levenshtein;
@@ -87,6 +87,18 @@ public class LevenshteinNormal
         }
     }
 
+    // The static API, comparable with Lodestar.Text's static call per pair.
+    [Benchmark(Description = "Raffinert.FuzzySharp (static)")]
+    public void ThisLibraryStatic()
+    {
+        for (var i = 0; i < _words.Length; i++)
+        {
+            for (int j = 0; j < _words.Length; j++)
+            {
+                FuzzLevenshtein.Distance(_words[i], _words[j]);
+            }
+        }
+    }
     [Benchmark(Description = "Raffinert.FuzzySharp")]
     public void ThisLibrary()
     {

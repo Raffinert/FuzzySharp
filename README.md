@@ -519,16 +519,17 @@ Selected fixed-input API comparisons (mean time per operation):
 | ExtractOne | 5.449 ± 0.019 μs | 19.320 ± 0.253 μs | 3.55× |
 | ExtractAll | 5.633 ± 0.016 μs | 19.372 ± 0.176 μs | 3.44× |
 
-The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word; Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and its distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row below is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch. This table was measured on **2026-11-29** with the same profile, Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0):
+The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word; Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row below is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch. This table was measured on **2026-11-29** with the same profile, Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0):
 
 | Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
 |--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
-| NaiveDp              | 149.369 ms | 1.1942 ms | 1.0586 ms |  1.00 | 14000.0000 | 12000.0000 | 275313728 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.624 ms | 0.1048 ms | 0.0929 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.085 ms | 0.2773 ms | 0.2459 ms |  0.65 |          - |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.330 ms | 0.0292 ms | 0.0259 ms |  0.06 |          - |          - |        56 B |       0.000 |
-| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.752 ms | 0.0073 ms | 0.0065 ms |  0.01 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.726 ms | 0.0114 ms | 0.0101 ms |  0.01 |          - |          - |      2080 B |       0.000 |
+| NaiveDp              | 149.236 ms | 0.7038 ms | 0.6239 ms |  1.00 | 14000.0000 | 12000.0000 | 275312720 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 107.770 ms | 0.1533 ms | 0.1359 ms |  0.72 |          - |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  98.279 ms | 0.4370 ms | 0.3874 ms |  0.66 |          - |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.294 ms | 0.0372 ms | 0.0330 ms |  0.06 |          - |          - |        56 B |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.778 ms | 0.0057 ms | 0.0050 ms |  0.01 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.841 ms | 0.0042 ms | 0.0037 ms |  0.01 |          - |          - |     24489 B |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.711 ms | 0.0041 ms | 0.0037 ms |  0.01 |          - |          - |      2080 B |       0.000 |
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 

@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Edits;
+using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -72,6 +72,14 @@ public sealed partial class Levenshtein
         if (insertCost != 1 || deleteCost != 1 || (replaceCost != 1 && replaceCost != 2))
         {
             return GenericDistance(source, target, insertCost, deleteCost, replaceCost);
+        }
+
+        // A short char pattern (the shorter input after the swap) keeps its masks
+        // on the stack instead of building a pattern vector for one comparison.
+        if (typeof(T) == typeof(char) && replaceCost == 1 && source.Length <= ShortCharLevenshtein.MaxLength
+            && ShortCharLevenshtein.TryDistance(source, target, out int shortDistance))
+        {
+            return shortDistance;
         }
 
         using var patternMatchVector = PatternMatchVector.Create(source);

@@ -44,7 +44,7 @@ internal readonly ref struct SingleWordCharPattern
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Hash(char key) => (int)(unchecked((uint)key * 0x9E3779B9u) >> 25);
+    internal static int Hash(char key) => (int)(unchecked((uint)key * 0x9E3779B9u) >> 25);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ulong Mask(char key)

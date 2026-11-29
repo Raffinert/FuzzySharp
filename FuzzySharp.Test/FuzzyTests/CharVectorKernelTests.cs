@@ -82,6 +82,30 @@ public class CharVectorKernelTests
         }
     }
 
+    // The static API keeps patterns up to 128 units on the stack: ASCII patterns
+    // in one or two words, other patterns in one word, and longer non-ASCII
+    // patterns fall back to the vector. Texts mix in symbols the table lacks.
+    [Theory]
+    [InlineData("abcdefgh", "zé€😀")]
+    [InlineData("abcdefgh", "\u007f\u0080")]
+    [InlineData("aé€", "bÿ")]
+    public void StaticShortPatternsMatchDynamicProgramming(string patternAlphabet, string extraTextSymbols)
+    {
+        var random = new Random(611);
+        foreach (int length in new[] { 1, 5, 63, 64, 65, 100, 127, 128, 129 })
+        {
+            string pattern = RandomText(random, patternAlphabet, length);
+            string text = RandomText(random, patternAlphabet + extraTextSymbols, length + random.Next(1, 200));
+            // The shorter input becomes the pattern; affix trimming is avoided
+            // by distinct first and last symbols.
+            pattern = "#" + pattern + "#";
+            text = "$" + text + "$";
+            int expected = ReferenceLevenshtein(pattern, text);
+            Assert.Equal(expected, Levenshtein.Distance(pattern, text));
+            Assert.Equal(expected, Levenshtein.Distance(text, pattern));
+        }
+    }
+
     [Fact]
     public void ThreadCachedTablesAreReturnedClean()
     {

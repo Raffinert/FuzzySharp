@@ -91,20 +91,23 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             return;
         }
 
-        for (var block = 0; block < _blocks; block++)
+        var presence = new LatinPresence();
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        for (var block = 0; block < blocks; block++)
         {
             var blockStart = block << 6;
-            var blockLength = Math.Min(64, source.Length - blockStart);
+            var row = source.Slice(blockStart, Math.Min(64, source.Length - blockStart));
 
-            for (var offset = 0; offset < blockLength; offset++)
+            for (var offset = 0; offset < row.Length; offset++)
             {
-                var key = source[blockStart + offset];
+                var key = row[offset];
                 var bit = 1UL << offset;
 
                 if (key <= 255u)
                 {
-                    _fixedData[_asciiMasksOffset + (key * _blocks) + block] |= bit;
-                    _fixedData[_asciiPresenceOffset + (key >> 6)] |= 1UL << (key & 63);
+                    data[_asciiMasksOffset + (key * blocks) + block] |= bit;
+                    presence.Add(key);
                 }
                 else
                 {
@@ -112,12 +115,43 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 }
             }
         }
+        presence.StoreTo(_fixedData, _asciiPresenceOffset);
+    }
+
+    // Presence bits are gathered in registers and stored once: updating the
+    // table word per symbol chained every iteration through a store and reload.
+    private struct LatinPresence
+    {
+        private ulong _w0, _w1, _w2, _w3;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Add(char key)
+        {
+            ulong bit = 1UL << (key & 63);
+            // Two selects for ASCII; the Latin-1 upper half is rare and branches.
+            if (key < 128)
+            {
+                _w0 |= key < 64 ? bit : 0;
+                _w1 |= key < 64 ? 0 : bit;
+            }
+            else if (key < 192) _w2 |= bit;
+            else _w3 |= bit;
+        }
+
+        public readonly void StoreTo(ulong[] data, int offset)
+        {
+            data[offset] |= _w0;
+            data[offset + 1] |= _w1;
+            data[offset + 2] |= _w2;
+            data[offset + 3] |= _w3;
+        }
     }
 
     public void PopulateReversed(ReadOnlySpan<char> source)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
 
+        var presence = new LatinPresence();
         for (var block = 0; block < _blocks; block++)
         {
             var blockStart = block << 6;
@@ -129,7 +163,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 if (key <= 255u)
                 {
                     _fixedData[_asciiMasksOffset + (key * _blocks) + block] |= bit;
-                    _fixedData[_asciiPresenceOffset + (key >> 6)] |= 1UL << (key & 63);
+                    presence.Add(key);
                 }
                 else
                 {
@@ -137,6 +171,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 }
             }
         }
+        presence.StoreTo(_fixedData, _asciiPresenceOffset);
     }
 
     public void ReverseSingleWord()
@@ -161,6 +196,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
     private void PopulateSingleBlock(ReadOnlySpan<char> source)
     {
+        var presence = new LatinPresence();
+        ulong[] data = _fixedData;
         for (var position = 0; position < source.Length; position++)
         {
             var key = source[position];
@@ -168,14 +205,15 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
             if (key <= 255u)
             {
-                _fixedData[_asciiMasksOffset + key] |= bit;
-                _fixedData[_asciiPresenceOffset + (key >> 6)] |= 1UL << (key & 63);
+                data[_asciiMasksOffset + key] |= bit;
+                presence.Add(key);
             }
             else
             {
                 AddNonAsciiBit(key, 0, bit);
             }
         }
+        presence.StoreTo(_fixedData, _asciiPresenceOffset);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -472,23 +510,36 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
         if (blocks == 1)
         {
-            ulong vp = lastMask, vn = 0;
+            var word = new MyersWord(m);
             for (int i = 0; i < text.Length; i++)
             {
                 char key = At(text, i);
                 ulong pm;
                 if (key <= 255u) pm = data[key];
                 else pm = TryGetNonAsciiOffset(key, out int offset) ? _buffer[offset] : 0UL;
+                dist += word.Step(pm);
+            }
+            return dist;
+        }
 
-                ulong x = pm | vn;
-                ulong d0 = (((x & vp) + vp) ^ vp) | x;
-                ulong hp = vn | ~(d0 | vp);
-                ulong hn = d0 & vp;
-                dist += (int)((hp >> scoreShift) & 1) - (int)((hn >> scoreShift) & 1);
-                hp = (hp << 1) | 1;
-                hn <<= 1;
-                vp = hn | ~(d0 | hp);
-                vn = hp & d0;
+        if (blocks == 2)
+        {
+            var words = new MyersTwoWords(m);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong pm0 = 0, pm1 = 0;
+                if (key <= 255u)
+                {
+                    pm0 = data[2 * key];
+                    pm1 = data[2 * key + 1];
+                }
+                else if (TryGetNonAsciiOffset(key, out int offset))
+                {
+                    pm0 = _buffer[offset];
+                    pm1 = _buffer[offset + 1];
+                }
+                dist += words.Step(pm0, pm1);
             }
             return dist;
         }
@@ -608,7 +659,12 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             while (presence != 0)
             {
                 int key = (word << 6) + Polyfill.PopCount((presence & unchecked(0UL - presence)) - 1);
-                Array.Clear(data, _asciiMasksOffset + key * _blocks, _blocks);
+                int start = _asciiMasksOffset + key * _blocks;
+                // A call per symbol costs more than clearing a few words inline.
+                if (_blocks <= 8)
+                    for (int b = 0; b < _blocks; b++) data[start + b] = 0;
+                else
+                    Array.Clear(data, start, _blocks);
                 presence &= presence - 1;
             }
             presenceWord = 0;
