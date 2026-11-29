@@ -452,6 +452,101 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
     }
 
+    /// <summary>
+    /// Uniform-cost Levenshtein distance from this pattern to <paramref name="text"/>
+    /// (Myers/Hyyrö), reading masks straight from the table. The score update is
+    /// branch-free: its sign depends on the data and mispredicts on varying pairs.
+    /// </summary>
+    internal int LevenshteinDistance<T>(ReadOnlySpan<T> text)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+        int m = Length;
+        if (m == 0) return text.Length;
+
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        int scoreShift = (m - 1) & 63;
+        int tail = m & 63;
+        ulong lastMask = tail == 0 ? ulong.MaxValue : (1UL << tail) - 1;
+        int dist = m;
+
+        if (blocks == 1)
+        {
+            ulong vp = lastMask, vn = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong pm;
+                if (key <= 255u) pm = data[key];
+                else pm = TryGetNonAsciiOffset(key, out int offset) ? _buffer[offset] : 0UL;
+
+                ulong x = pm | vn;
+                ulong d0 = (((x & vp) + vp) ^ vp) | x;
+                ulong hp = vn | ~(d0 | vp);
+                ulong hn = d0 & vp;
+                dist += (int)((hp >> scoreShift) & 1) - (int)((hn >> scoreShift) & 1);
+                hp = (hp << 1) | 1;
+                hn <<= 1;
+                vp = hn | ~(d0 | hp);
+                vn = hp & d0;
+            }
+            return dist;
+        }
+
+        ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(2 * blocks) : null;
+        Span<ulong> state = rented == null ? stackalloc ulong[2 * 64] : rented.AsSpan();
+        try
+        {
+            Span<ulong> vps = state.Slice(0, blocks);
+            Span<ulong> vns = state.Slice(blocks, blocks);
+            vps.Fill(ulong.MaxValue);
+            vps[blocks - 1] = lastMask;
+            vns.Clear();
+            int zeroOffset = _zeroMaskOffset;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong[] source = data;
+                int offset;
+                if (key <= 255u) offset = key * blocks;
+                else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
+                else offset = zeroOffset;
+                ReadOnlySpan<ulong> pms = new ReadOnlySpan<ulong>(source, offset, blocks);
+
+                ulong carry = 0, hpIn = 1, hnIn = 0, hpLast = 0, hnLast = 0;
+                for (int b = 0; b < pms.Length; b++)
+                {
+                    ulong vp = vps[b], vn = vns[b];
+                    ulong x = pms[b] | vn;
+                    ulong u = x & vp;
+                    ulong sum = unchecked(vp + u + carry);
+                    carry = LongestCommonSubsequence.AddCarry(vp, u, sum);
+                    ulong d0 = (sum ^ vp) | x;
+                    ulong hp = vn | ~(d0 | vp);
+                    ulong hn = d0 & vp;
+                    // Kept from the last block for the score, without a branch.
+                    hpLast = hp;
+                    hnLast = hn;
+                    ulong hpOut = hp >> 63, hnOut = hn >> 63;
+                    hp = (hp << 1) | hpIn;
+                    hn = (hn << 1) | hnIn;
+                    vps[b] = hn | ~(d0 | hp);
+                    vns[b] = hp & d0;
+                    hpIn = hpOut;
+                    hnIn = hnOut;
+                }
+                dist += (int)((hpLast >> scoreShift) & 1) - (int)((hnLast >> scoreShift) & 1);
+            }
+            return dist;
+        }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<ulong>.Shared.Return(rented);
+        }
+    }
+
     // Reinterprets a char element of a generic span. Every caller tests
     // T == char first; the check below keeps a future caller that forgets
     // from reading memory as the wrong type, and the JIT removes it for char.

@@ -6,6 +6,7 @@
 - Avoided partial-ratio window searches when the inputs have disjoint alphabets, including unequal-length inputs.
 - Skipped `PartialRatio` prefix/suffix scans when the exact scores of the outer windows prove that no edge can beat the best window.
 - Added a direct character LCS kernel (register state for one and two words, branch-free word carry), per-thread clean pattern tables and an open-addressed index for non-Latin-1 symbols, speeding up long `Ratio`, `TokenSetRatio` and `PartialRatio` and removing a dictionary allocation per pattern.
+- Levenshtein distance on characters reads masks straight from the pattern table instead of through the vector interface, and every bit-parallel Levenshtein path updates the score without data-dependent branches; the large Levenshtein benchmark drops from 2.36 to 1.73 ms per batch.
 - Replaced the partial-ratio window lists with the existing pooled scores buffer and skipped stack zero-initialization on short Unicode scoring paths.
 - `PartialRatio` returns 100 at once when the shorter string occurs in the longer one (ordinal), before building masks or renting buffers.
 - Cached weighted scoring skips token sort/set work when both the query and the candidate are single tokens, as stateless scoring already did; cached token-set scoring returns 0 for an empty query without splitting the candidate.

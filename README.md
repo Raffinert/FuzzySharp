@@ -1,4 +1,4 @@
-﻿[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
+[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
 
 ## Terms of use<sup>[?](https://github.com/Tyrrrz/.github/blob/master/docs/why-so-political.md)</sup>
 
@@ -523,12 +523,12 @@ The large Levenshtein workload generates 20 seeded words with lengths in `[3, 10
 
 | Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
 |--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
-| NaiveDp              | 149.669 ms | 0.7123 ms | 0.8203 ms |  1.00 | 14500.0000 | 12500.0000 | 275312720 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.772 ms | 0.0789 ms | 0.0909 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.560 ms | 0.5835 ms | 0.6720 ms |  0.65 |          - |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.360 ms | 0.0249 ms | 0.0286 ms |  0.06 |          - |          - |           - |       0.000 |
-| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.768 ms | 0.0030 ms | 0.0034 ms |  0.01 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   2.360 ms | 0.0059 ms | 0.0068 ms |  0.02 |          - |          - |      2080 B |       0.000 |
+| NaiveDp              | 149.369 ms | 1.1942 ms | 1.0586 ms |  1.00 | 14000.0000 | 12000.0000 | 275313728 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.624 ms | 0.1048 ms | 0.0929 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.085 ms | 0.2773 ms | 0.2459 ms |  0.65 |          - |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.330 ms | 0.0292 ms | 0.0259 ms |  0.06 |          - |          - |        56 B |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.752 ms | 0.0073 ms | 0.0065 ms |  0.01 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.726 ms | 0.0114 ms | 0.0101 ms |  0.01 |          - |          - |      2080 B |       0.000 |
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 

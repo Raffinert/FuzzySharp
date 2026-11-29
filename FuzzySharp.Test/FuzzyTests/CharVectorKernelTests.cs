@@ -45,6 +45,43 @@ public class CharVectorKernelTests
         }
     }
 
+    // The char Levenshtein kernel (one word and N words) against the DP, and the
+    // generic path through int elements, which keeps its own branch-free score.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(129)]
+    [InlineData(192)]
+    [InlineData(257)]
+    [InlineData(4096)]
+    [InlineData(4097)] // above the per-thread cache: pooled table and pooled row state
+    public void LevenshteinMatchesDynamicProgramming(int length)
+    {
+        var random = new Random(9173 + length);
+        foreach (string alphabet in Alphabets)
+        {
+            string pattern = RandomText(random, alphabet, length);
+            int longer = length > 1000 ? 300 : length * 2 + 5;
+            foreach (string text in new[]
+                     {
+                         "", pattern, RandomText(random, alphabet + "zZ", Math.Max(1, length / 3)),
+                         RandomText(random, alphabet + "zZ", length), RandomText(random, alphabet + "zZ", longer)
+                     })
+            {
+                int expected = ReferenceLevenshtein(pattern, text);
+                using (var instance = new Levenshtein(pattern))
+                    Assert.Equal(expected, instance.DistanceFrom(text));
+                Assert.Equal(expected, Levenshtein.Distance(pattern, text));
+                Assert.Equal(expected, Levenshtein.Distance<int>(
+                    pattern.Select(c => (int)c).ToArray(), text.Select(c => (int)c).ToArray()));
+            }
+        }
+    }
+
     [Fact]
     public void ThreadCachedTablesAreReturnedClean()
     {
@@ -139,6 +176,8 @@ public class CharVectorKernelTests
         foreach (char symbol in absent)
             Assert.False(vector.ContainsKey(symbol));
         Assert.Equal(ReferenceLcs(pattern, text), LongestCommonSubsequence.Similarity(pattern.AsSpan(), text.AsSpan()));
+        using var levenshtein = new Levenshtein(pattern);
+        Assert.Equal(ReferenceLevenshtein(pattern, text), levenshtein.DistanceFrom(text));
     }
 
     // At reinterprets elements as char; any other element type must throw
@@ -177,6 +216,22 @@ public class CharVectorKernelTests
             {
                 int above = row[j + 1];
                 row[j + 1] = x == b[j] ? diagonal + 1 : Math.Max(above, row[j]);
+                diagonal = above;
+            }
+        }
+        return row[b.Length];
+    }
+
+    private static int ReferenceLevenshtein(string a, string b)
+    {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        foreach (char x in a)
+        {
+            int diagonal = row[0]++;
+            for (int j = 0; j < b.Length; j++)
+            {
+                int above = row[j + 1];
+                row[j + 1] = Math.Min(Math.Min(above, row[j]) + 1, diagonal + (x == b[j] ? 0 : 1));
                 diagonal = above;
             }
         }
