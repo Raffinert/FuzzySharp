@@ -26,11 +26,25 @@ runner checks all 388 scores of the matrix: exactly against Before and within
 ```
 
 The runner builds Before from that revision under a renamed assembly and checks
-every score. It then times the benchmarks on logical CPU 10 (affinity `1024`)
-with tiering disabled, two launches, five warmups, seven 200 ms iterations and
-no outlier removal. `-DefaultJit` selects the runtime default instead, with 50
-warmups (see [Default JIT](#default-jit)). `-VerifyOnly` checks scores without
-timing.
+every score. It then times the benchmarks with tiering disabled, two launches,
+five warmups, seven 200 ms iterations and no outlier removal, and writes
+`summary.md` next to the BenchmarkDotNet results. That summary lists every row
+with its ratios, wins and losses against Lodestar, rows more than 5% slower
+than Before, and noisy rows to repeat.
+
+- **Core.** On Windows the timed processes run on one performance core, picked
+  from the CPU set efficiency classes; pass `-Affinity <mask>` to choose one or
+  `-Affinity -1` for none.
+- **Profiles.** `-DefaultJit` selects the runtime default with 50 warmups (see
+  [Default JIT](#default-jit)); `-Quick` uses one launch and three warmups and
+  iterations for checks while iterating; `-VerifyOnly` checks scores without
+  timing.
+- **Another Lodestar.** `-LodestarVersion 0.6.0` compares with another
+  published Lodestar.Fuzzy release.
+- **Earlier runs.** `-Against <earlier output folder>` adds each row's change to
+  the summary, divided by Before's change to remove machine drift.
+  `Summarize-Comparison.ps1 -Results <folder> [-Against <folder>]` does the
+  same for existing results.
 
 ## Results
 
