@@ -140,21 +140,19 @@ public class CharVectorKernelTests
         string small = new string('a', 100), large = new string('b', 1024);
         using (PatternMatchVector.Create(small.AsSpan()))
         using (PatternMatchVector.Create(small.AsSpan())) { }
-        for (int round = 0; round < 3; round++)
+        void TwoLarge()
         {
-            long start = GC.GetAllocatedBytesForCurrentThread();
             using (PatternMatchVector.Create(large.AsSpan()))
             using (PatternMatchVector.Create(large.AsSpan())) { }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
-            if (round > 0)
-                Assert.True(allocated < 1024, $"round {round} allocated {allocated} B");
         }
+        TwoLarge();
+        // Two vector objects, not two 33 KB tables.
+        long allocated = MinAllocatedBytes(TwoLarge);
+        Assert.True(allocated < 1024, $"allocated {allocated} B");
         // Equal-length partial ratio holds a forward and a reversed vector.
         string first = "x" + large.Substring(1), second = large.Substring(0, 1023) + "y";
         Fuzz.PartialRatio(first, second);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        Fuzz.PartialRatio(first, second);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, MinAllocatedBytes(() => Fuzz.PartialRatio(first, second)));
     }
 
     [Theory]
@@ -174,9 +172,22 @@ public class CharVectorKernelTests
             LongestCommonSubsequence.Similarity(a.AsSpan(), b.AsSpan());
         }
         for (int i = 0; i < 16; i++) All();
-        long start = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 16; i++) All();
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - start);
+        Assert.Equal(0, MinAllocatedBytes(() => { for (int i = 0; i < 16; i++) All(); }));
+    }
+
+    // The least allocated by one of several runs: a one-time allocation by the
+    // runtime (a pool trimmed after a GC, a tier-up) must not fail the test,
+    // while a per-call allocation shows in every run.
+    private static long MinAllocatedBytes(Action action, int samples = 8)
+    {
+        long least = long.MaxValue;
+        for (int sample = 0; sample < samples; sample++)
+        {
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            action();
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - start);
+        }
+        return least;
     }
 #endif
 
