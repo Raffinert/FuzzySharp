@@ -76,10 +76,16 @@ public sealed partial class Levenshtein
 
         // A short char pattern (the shorter input after the swap) keeps its masks
         // on the stack instead of building a pattern vector for one comparison.
-        if (typeof(T) == typeof(char) && replaceCost == 1 && source.Length <= ShortCharLevenshtein.MaxLength
-            && ShortCharLevenshtein.TryDistance(source, target, out int shortDistance))
+        // Longer ones reuse a per-thread vector, so the call allocates nothing.
+        if (typeof(T) == typeof(char) && replaceCost == 1)
         {
-            return shortDistance;
+            if (source.Length <= ShortCharLevenshtein.MaxLength
+                && ShortCharLevenshtein.TryDistance(source, target, out int shortDistance))
+            {
+                return shortDistance;
+            }
+
+            return PatternMatchVectorChar.OneOffLevenshteinDistance(source, target);
         }
 
         using var patternMatchVector = PatternMatchVector.Create(source);

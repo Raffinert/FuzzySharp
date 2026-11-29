@@ -22,20 +22,20 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     private int _slotMask;
     private const int InitialSlotCount = 64;
 
-    private readonly ulong[] _fixedData; // Single table: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
+    private ulong[] _fixedData; // Single table: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
     // Offsets are derived rather than stored, keeping the object at 80 bytes.
     private const int _asciiMasksOffset = 0;
-    private readonly int _asciiPresenceOffset;
+    private int _asciiPresenceOffset;
     private int _zeroMaskOffset => _asciiPresenceOffset + 4;
 
     private ulong[] _buffer;     // capacity * blocks for non-ASCII (rented lazily, can grow)
 
-    private readonly int _blocks;
+    private int _blocks;
     private int _capacity;
     private int _next;
 
     private bool _disposed;
-    private readonly bool _threadCached;
+    private bool _threadCached;
 
     // Fixed tables for patterns up to 4,096 units are kept per thread. They are
     // returned all-zero by clearing only the entries a pattern populated, so a
@@ -45,7 +45,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     [ThreadStatic] private static ulong[] t_fixedData0;
     [ThreadStatic] private static ulong[] t_fixedData1;
 
-    public int Length { get; }
+    public int Length { get; private set; }
     public int Blocks => _blocks;
 
     public PatternMatchVectorChar(int length, int estimatedNonAsciiCharCount, int blocks, ArrayPool<ulong> pool = null)
@@ -53,9 +53,14 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         if (blocks < 0) throw new ArgumentOutOfRangeException(nameof(blocks));
         if (estimatedNonAsciiCharCount < 0) throw new ArgumentOutOfRangeException(nameof(estimatedNonAsciiCharCount));
 
-        Length = length;
-
         _pool = pool ?? ArrayPool<ulong>.Shared;
+        Initialize(length, estimatedNonAsciiCharCount, blocks, threadCacheAllowed: pool == null);
+    }
+
+    // Also re-initializes a disposed vector for reuse (see OneOffLevenshteinDistance).
+    private void Initialize(int length, int estimatedNonAsciiCharCount, int blocks, bool threadCacheAllowed)
+    {
+        Length = length;
         _blocks = blocks;
 
         // Single table for all fixed-size data:
@@ -63,10 +68,10 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         int totalFixedSize = (256 * _blocks) + 4 + _blocks;
         _asciiPresenceOffset = 256 * _blocks;
 
-        if (pool == null && blocks <= MaxThreadCachedBlocks)
+        _threadCached = threadCacheAllowed && blocks <= MaxThreadCachedBlocks;
+        if (_threadCached)
         {
             _fixedData = TakeCleanFixedData(totalFixedSize);
-            _threadCached = true;
         }
         else
         {
@@ -76,8 +81,45 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
         // Non-ASCII state is allocated on first use so ASCII-only patterns avoid
         // an extra object allocation and three pool operations.
+        _slots = null;
+        _slotMask = 0;
+        _buffer = null;
         _capacity = Math.Max(2, estimatedNonAsciiCharCount);
         _next = 0;
+        _disposed = false;
+    }
+
+    // One reusable vector per thread for the static Levenshtein API.
+    [ThreadStatic] private static PatternMatchVectorChar t_oneOff;
+
+    /// <summary>
+    /// Levenshtein distance for a one-off char pattern without allocating a
+    /// vector: a per-thread instance is re-initialized, populated and disposed.
+    /// </summary>
+    internal static int OneOffLevenshteinDistance<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> text) where T : IEquatable<T>
+    {
+        if (typeof(T) != typeof(char))
+            ThrowNotChar(typeof(T));
+
+        int blocks = (source.Length + 63) >> 6;
+        PatternMatchVectorChar vector = t_oneOff;
+        // Taken while in use, so a nested call on this thread builds its own.
+        t_oneOff = null;
+        if (vector == null)
+            vector = new PatternMatchVectorChar(source.Length, estimatedNonAsciiCharCount: 8, blocks);
+        else
+            vector.Initialize(source.Length, estimatedNonAsciiCharCount: 8, blocks, threadCacheAllowed: true);
+
+        try
+        {
+            ((IPatternMatchVectorImpl<T>)(object)vector).Populate(source);
+            return vector.LevenshteinDistance(text);
+        }
+        finally
+        {
+            vector.Dispose();
+            t_oneOff = vector;
+        }
     }
 
 

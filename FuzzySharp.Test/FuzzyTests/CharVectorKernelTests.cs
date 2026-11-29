@@ -106,6 +106,46 @@ public class CharVectorKernelTests
         }
     }
 
+    // Above 128 units (64 non-ASCII) the static API reuses one vector per
+    // thread; no state may leak from one call into the next.
+    [Fact]
+    public void StaticLongPatternsReuseAVectorWithoutLeakingState()
+    {
+        var random = new Random(733);
+        var shapes = new[]
+        {
+            (Alphabet: "abΩ漢😀", Length: 200), (Alphabet: "abcdefgh", Length: 200), (Alphabet: "abcdefgh", Length: 5000),
+            (Alphabet: "aé€", Length: 130), (Alphabet: "xyz", Length: 300), (Alphabet: "абвгґд", Length: 65),
+            (Alphabet: "abcdefgh", Length: 129)
+        };
+        for (int round = 0; round < 2; round++)
+        foreach (var (alphabet, length) in shapes)
+        {
+            string pattern = "#" + RandomText(random, alphabet, length) + "#";
+            string text = "$" + RandomText(random, alphabet + "abcz", length + 40) + "$";
+            int expected = ReferenceLevenshtein(pattern, text);
+            Assert.Equal(expected, Levenshtein.Distance(pattern, text));
+            // A pattern vector built meanwhile sees a clean table of its own.
+            using var instance = new Levenshtein(pattern);
+            Assert.Equal(expected, instance.DistanceFrom(text));
+        }
+    }
+
+#if NET8_0_OR_GREATER
+    [Theory]
+    [InlineData("abcdefgh", 1000)]
+    [InlineData("abΩ漢", 300)]
+    public void StaticLongPatternsAllocateNothing(string alphabet, int length)
+    {
+        var random = new Random(length);
+        string a = RandomText(random, alphabet, length), b = RandomText(random, alphabet, length + 7);
+        for (int i = 0; i < 16; i++) Levenshtein.Distance(a, b);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 16; i++) Levenshtein.Distance(a, b);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - start);
+    }
+#endif
+
     [Fact]
     public void ThreadCachedTablesAreReturnedClean()
     {
