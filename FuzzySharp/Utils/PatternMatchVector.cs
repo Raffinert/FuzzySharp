@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 
@@ -37,6 +37,22 @@ public sealed class PatternMatchVector
         return pmv;
     }
 
+    /// <summary>
+    /// A vector for one call. For char a per-thread instance is reused, so the
+    /// call allocates nothing; dispose the result to give it back.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static OneOffPatternMatchVector<T> CreateOneOff<T>(ReadOnlySpan<T> source, bool reversed = false)
+        where T : notnull, IEquatable<T>
+    {
+        if (typeof(T) != typeof(char))
+            return new OneOffPatternMatchVector<T>(reversed ? CreateReversed(source) : Create(source));
+
+        var vector = (IPatternMatchVectorImpl<T>)(object)PatternMatchVectorChar.RentOneOff(source.Length);
+        if (reversed) vector.PopulateReversed(source);
+        else vector.Populate(source);
+        return new OneOffPatternMatchVector<T>(vector);
+    }
     internal static void ReverseSingleWord<T>(IPatternMatchVector<T> vector) where T : notnull, IEquatable<T>
     {
         if (vector.Blocks != 1)
@@ -186,5 +202,21 @@ internal sealed class PatternMatchVector<T> : IPatternMatchVectorImpl<T> where T
         _pool.Return(_zeroMask);
 
         _disposed = true;
+    }
+}
+
+/// <summary>Owner of a vector from <see cref="PatternMatchVector.CreateOneOff{T}"/>.</summary>
+internal readonly struct OneOffPatternMatchVector<T> : IDisposable where T : notnull, IEquatable<T>
+{
+    public readonly IPatternMatchVector<T> Vector;
+
+    internal OneOffPatternMatchVector(IPatternMatchVector<T> vector) => Vector = vector;
+
+    public void Dispose()
+    {
+        if (typeof(T) == typeof(char))
+            PatternMatchVectorChar.ReturnOneOff((PatternMatchVectorChar)(object)Vector);
+        else
+            Vector.Dispose();
     }
 }

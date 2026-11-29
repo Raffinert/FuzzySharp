@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Utils;
+using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -101,8 +101,8 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         if (len1 > len2)
             throw new ArgumentException("Requires s1.Length <= s2.Length");
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
-        return PartialRatioImpl(patternMatchVector, s1, s2, cutoff);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
+        return PartialRatioImpl(oneOff.Vector, s1, s2, cutoff);
     }
 
     /// <summary>
@@ -125,10 +125,17 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         if (len1 == 0 || len2 == 0)
             return res;
 
-        // Equal-width inputs with disjoint alphabets have no matching edge.
-        // Keep this check bounded by the pattern length for long-text searches.
-        if (len1 == len2 && !ContainsAnyMatch(s1Vector, s2))
+        // A full alphabet prepass is worthwhile for comparable lengths. On a
+        // much longer text with a distant match it can cost more than pruning
+        // the windows, so retain the original search for those inputs.
+        if (len2 <= 8L * len1 && !ContainsAnyMatch(s1Vector, s2))
             return res;
+
+        // Upper bounds for the LCS of any edge, derived from exact window
+        // scores: every prefix of s2 shorter than len1 lies inside window 0,
+        // and every suffix, without its last symbol, lies inside the last window.
+        int prefixLcsBound = len1;
+        int suffixLcsBound = len1;
 
         if (len2 > len1)
         {
@@ -136,21 +143,58 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
             int windowCount = len2 - len1;
             int cutoffDist = (int)Math.Ceiling(maximum * (1.0 - cutoff));
             int bestDist = int.MaxValue;
-            int[] scores = ArrayPool<int>.Shared.Rent(windowCount);
+            // Two breadth-first window levels of (first, second) pairs share one
+            // queue. Windows of a level have disjoint interiors and width >= 1, so
+            // a level holds fewer than windowCount pairs. Few windows: the queue
+            // follows the scores in their rental (at most ~5 KB, one rent). Many
+            // windows: a separate queue grows with the windows actually queued,
+            // so a long text whose first windows settle the search stays small.
+            // Locals are kept to a minimum here: one more and the JIT stops
+            // inlining this method, losing the vector's exact type (~30 ns on
+            // 8-unit patterns).
+            int[] scores = ArrayPool<int>.Shared.Rent(
+                windowCount <= SharedQueueMaxWindows ? 5 * windowCount : windowCount);
+            int[] queueRental = null;
 
             Polyfill.ArrayFill(scores, int.MaxValue, 0, windowCount);
 
             try
             {
-                var windows = new List<(int First, int Second)>(4) { (0, windowCount - 1) };
-                var newWindows = new List<(int First, int Second)>(4);
-
-                while (windows.Count > 0)
+                Span<int> windows, newWindows;
+                if (windowCount <= SharedQueueMaxWindows)
                 {
-                    foreach (var window in windows)
+                    windows = scores.AsSpan(windowCount, 2 * windowCount);
+                    newWindows = scores.AsSpan(3 * windowCount, 2 * windowCount);
+                }
+                else
+                {
+                    queueRental = ArrayPool<int>.Shared.Rent(4 * InitialWindowPairs);
+                    windows = queueRental.AsSpan(0, 2 * InitialWindowPairs);
+                    newWindows = queueRental.AsSpan(2 * InitialWindowPairs, 2 * InitialWindowPairs);
+                }
+                windows[0] = 0;
+                windows[1] = windowCount - 1;
+                int windowsCount = 1;
+
+                while (windowsCount > 0)
+                {
+                    // Each window splits into at most two, and a level holds
+                    // fewer than windowCount pairs, so the next level fits in
+                    // min(2 * windowsCount, windowCount) pairs. A shared queue
+                    // already has windowCount pairs per level and never grows.
+                    if (Math.Min(4 * windowsCount, 2 * windowCount) > newWindows.Length)
                     {
-                        int first = window.First;
-                        int second = window.Second;
+                        queueRental = GrowWindowQueue(windows.Slice(0, 2 * windowsCount),
+                            newWindows.Length, windowCount, queueRental);
+                        windows = queueRental.AsSpan(0, queueRental.Length / 4 * 2);
+                        newWindows = queueRental.AsSpan(queueRental.Length / 4 * 2, queueRental.Length / 4 * 2);
+                    }
+
+                    int newWindowsCount = 0;
+                    for (int w = 0; w < windowsCount; w++)
+                    {
+                        int first = windows[2 * w];
+                        int second = windows[2 * w + 1];
 
                         if (scores[first] == int.MaxValue)
                         {
@@ -196,16 +240,21 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
                         if (minScore < cutoffDist)
                         {
                             int center = cellDiff / 2;
-                            newWindows.Add((first, first + center));
-                            newWindows.Add((first + center, second));
+                            newWindows[2 * newWindowsCount] = first;
+                            newWindows[2 * newWindowsCount + 1] = first + center;
+                            newWindows[2 * newWindowsCount + 2] = first + center;
+                            newWindows[2 * newWindowsCount + 3] = second;
+                            newWindowsCount += 2;
                         }
                     }
 
-                    if (newWindows.Count == 0)
+                    if (newWindowsCount == 0)
                         break;
 
-                    windows.Clear();
-                    (windows, newWindows) = (newWindows, windows);
+                    var swap = windows;
+                    windows = newWindows;
+                    newWindows = swap;
+                    windowsCount = newWindowsCount;
                 }
 
                 if (bestDist != int.MaxValue)
@@ -216,9 +265,15 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
                         cutoff = res.Score = score;
                     }
                 }
+
+                // The first round always scores both outer windows exactly.
+                prefixLcsBound = (maximum - scores[0]) / 2;
+                suffixLcsBound = Math.Min(len1, (maximum - scores[windowCount - 1]) / 2 + 1);
             }
             finally
             {
+                if (queueRental != null)
+                    ArrayPool<int>.Shared.Return(queueRental);
                 ArrayPool<int>.Shared.Return(scores);
             }
         }
@@ -227,18 +282,24 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
             return ScanEdgesDirect(s1Vector, s2, cutoff, res);
 
         // Prefixes share the same LCS row: extend it once per character.
-        var prefix = ScanEdge(s1Vector, s2[..(len1 - 1)], reverse: false);
-        if (prefix.Score > res.Score && prefix.Score >= cutoff)
+        // An edge is used only when it beats res.Score, so skip a scan whose
+        // best possible score cannot.
+        if (PartialRatioEdges.UpperBound(len1, len1 - 1, prefixLcsBound) > res.Score)
         {
-            res.Score = cutoff = prefix.Score;
-            res.DestStart = 0;
-            res.DestEnd = prefix.Length;
+            var prefix = ScanEdge(s1Vector, s2[..(len1 - 1)], reverse: false);
+            if (prefix.Score > res.Score && prefix.Score >= cutoff)
+            {
+                res.Score = cutoff = prefix.Score;
+                res.DestStart = 0;
+                res.DestEnd = prefix.Length;
+            }
         }
 
         // Reversing both sequences preserves LCS. Scan suffixes shortest-first,
         // retaining the longest on ties to preserve the original alignment order.
         var tail = s2[(len2 - len1)..];
-        if (!ContainsAnyMatch(s1Vector, tail))
+        if (PartialRatioEdges.UpperBound(len1, len1, suffixLcsBound) <= res.Score
+            || !ContainsAnyMatch(s1Vector, tail))
         {
             res.Score *= 100.0;
             return res;
@@ -254,8 +315,8 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         }
         else
         {
-            using var reversedVector = PatternMatchVector.CreateReversed(s1);
-            suffix = ScanEdge(reversedVector, tail, reverse: true);
+            using var reversed = PatternMatchVector.CreateOneOff(s1, reversed: true);
+            suffix = ScanEdge(reversed.Vector, tail, reverse: true);
         }
         if (suffix.Score > res.Score && suffix.Score >= cutoff)
         {
@@ -267,6 +328,31 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         res.Score *= 100.0;
 
         return res;
+    }
+
+    // Pairs per level in the initial separate window queue (64 ints in all).
+    private const int InitialWindowPairs = 16;
+
+    // Up to this many windows the queue shares the scores rental (at most
+    // ~5 KB): one rent instead of two on short texts.
+    private const int SharedQueueMaxWindows = 256;
+
+    /// <summary>
+    /// Moves the current window level (its next level is still empty) into a
+    /// queue whose two levels each hold at least the next level's possible
+    /// pairs, doubling the previous level capacity. The caller lays the levels
+    /// out by the rental's length, a multiple of four, so it needs no locals.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int[] GrowWindowQueue(ReadOnlySpan<int> windows, int levelLength, int windowCount, int[] oldRental)
+    {
+        int nextPairs = Math.Min(windows.Length, windowCount); // two per current window
+        int pairs = Math.Max(nextPairs, Math.Min(levelLength, windowCount));
+        int[] larger = ArrayPool<int>.Shared.Rent(checked(4 * pairs));
+        windows.CopyTo(larger);
+        if (oldRental != null)
+            ArrayPool<int>.Shared.Return(oldRental);
+        return larger;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -349,6 +435,22 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
             if (tail != 0)
                 row[blocks - 1] = (1UL << tail) - 1;
 
+            // Folded per instantiation: char inputs call the sealed vector directly.
+            if (typeof(T) == typeof(char) && vector is PatternMatchVectorChar chars)
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    char symbol = PatternMatchVectorChar.At(text, reverse ? text.Length - i - 1 : i);
+                    if (!chars.TryGetMask(symbol, out var matches))
+                        continue;
+
+                    LongestCommonSubsequence.AdvanceMultiWordRow(row, matches);
+                    OfferEdge(LongestCommonSubsequence.CountZeroBits(row, m), m, i + 1,
+                        reverse, ref best, ref bestLength);
+                }
+                return (best, bestLength);
+            }
+
             for (int i = 0; i < text.Length; i++)
             {
                 T symbol = text[reverse ? text.Length - i - 1 : i];
@@ -383,4 +485,22 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
     }
 
     internal record struct ScoreAlignment(double Score, int SrcStart, int SrcEnd, int DestStart, int DestEnd);
+}
+
+internal static class PartialRatioEdges
+{
+    /// <summary>
+    /// Largest edge score for edge lengths 1..maxLength when every LCS is at
+    /// most lcsBound. The real score peaks at length lcsBound, and correctly
+    /// rounded division keeps the computed scores in that order.
+    /// </summary>
+    internal static double UpperBound(int patternLength, int maxLength, int lcsBound)
+    {
+        if (maxLength <= 0 || lcsBound <= 0)
+            return 0;
+        int length = Math.Min(lcsBound, maxLength);
+        int maximum = patternLength + length;
+        // Same floating-point expression as the edge scans.
+        return 1.0 - (maximum - 2 * length) / (double)maximum;
+    }
 }

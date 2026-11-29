@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Edits;
+using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -33,9 +33,9 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return DistanceImpl(patternMatchVector, s2);
+        return DistanceImpl(oneOff.Vector, s2);
     }
 
     private static int DistanceImpl<T>(IPatternMatchVector<T> s1Vector,
@@ -295,14 +295,18 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return SimilarityImpl(patternMatchVector, s2);
+        return SimilarityImpl(oneOff.Vector, s2);
     }
 
     internal static int SimilarityImpl<T>(IPatternMatchVector<T> s1Vector,
         ReadOnlySpan<T> s2) where T : IEquatable<T>
     {
+        // Folded per instantiation: char inputs use the sealed vector directly.
+        if (typeof(T) == typeof(char) && s1Vector is PatternMatchVectorChar chars)
+            return chars.Similarity(s2);
+
         var sim = s1Vector.Length > 64
             ? BlockSimilarityMultipleULongs(s1Vector, s2)
             : BlockSimilaritySingleULong(s1Vector, s2);
@@ -321,6 +325,9 @@ public sealed partial class LongestCommonSubsequence
     internal static int BlockSimilarity<T>(IPatternMatchVector<T> s1Vector,
         ReadOnlySpan<T> s2) where T : IEquatable<T>
     {
+        if (typeof(T) == typeof(char) && s1Vector is PatternMatchVectorChar chars)
+            return chars.Similarity(s2);
+
         return s1Vector.Length <= 64
             ? BlockSimilaritySingleULong(s1Vector, s2)
             : BlockSimilarityMultipleULongs(s1Vector, s2);
@@ -363,10 +370,10 @@ public sealed partial class LongestCommonSubsequence
         int len1 = s1Vector.Length;
         int blockCount = (len1 + 63) / 64;
 
-        var scratch = ArrayPool<ulong>.Shared.Rent(blockCount);
+        var scratch = blockCount > 64 ? ArrayPool<ulong>.Shared.Rent(blockCount) : null;
+        Span<ulong> S = scratch == null ? stackalloc ulong[blockCount] : scratch.AsSpan(0, blockCount);
         try
         {
-            var S = scratch.AsSpan(0, blockCount);
 
             // --- 2) prepare the \"all-ones up to len1\" mask and state S ---
             S.Fill(ulong.MaxValue);
@@ -387,7 +394,8 @@ public sealed partial class LongestCommonSubsequence
         }
         finally
         {
-            ArrayPool<ulong>.Shared.Return(scratch);
+            if (scratch != null)
+                ArrayPool<ulong>.Shared.Return(scratch);
         }
     }
 
@@ -401,12 +409,19 @@ public sealed partial class LongestCommonSubsequence
         {
             ulong s = state[b];
             ulong u = s & matches[b];
-            ulong t = unchecked(s + u);
-            ulong sum = unchecked(t + carry);
-            carry = (t < s || sum < t) ? 1UL : 0UL;
+            ulong sum = unchecked(s + u + carry);
+            carry = AddCarry(s, u, sum);
             state[b] = sum | (s & ~u);
         }
     }
+
+    /// <summary>
+    /// Carry out of sum = s + u + carryIn, without a branch. The full-adder
+    /// identity is the top bit of (s &amp; u) | ((s | u) &amp; ~sum); with u a
+    /// subset of s that is (u | (s &amp; ~sum)) >> 63.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ulong AddCarry(ulong s, ulong u, ulong sum) => (u | (s & ~sum)) >> 63;
 
     internal static int CountZeroBits(ulong x, int length)
     {

@@ -11,9 +11,21 @@ public abstract class CachedTokenSetScorerBase(string input1) : ICachedRatioScor
 
     public double Score(string input2)
     {
+        // An empty query scores 0 against any candidate (null included, which
+        // splits into no tokens), so skip splitting the candidate.
+        if (_tokens1.Count == 0)
+            return 0;
+
+        if (UsesBuiltInIndelRatio && _tokens1.Count == 1 &&
+            TokenSetScorerHelpers.TrySingleToken(input2.AsSpan(), out var singleToken))
+        {
+            if (singleToken.IsEmpty) return 0;
+            foreach (string first in _tokens1)
+                return 100 * Indel.NormalizedSimilarityChar(first.AsSpan(), singleToken);
+        }
         var tokens2 = new HashSet<string>(input2.SplitByAnySpace());
 
-        if (_tokens1.Count == 0 || tokens2.Count == 0)
+        if (tokens2.Count == 0)
         {
             return 0;
         }

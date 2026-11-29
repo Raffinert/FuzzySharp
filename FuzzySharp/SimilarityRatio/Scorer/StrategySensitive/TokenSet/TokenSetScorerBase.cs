@@ -8,6 +8,14 @@ public abstract class TokenSetScorerBase : StrategySensitiveScorerBase
 {
     public override double Score(string input1, string input2)
     {
+        if (UsesBuiltInIndelRatio &&
+            TokenSetScorerHelpers.TrySingleToken(input1.AsSpan(), out var first) &&
+            TokenSetScorerHelpers.TrySingleToken(input2.AsSpan(), out var second))
+            return first.IsEmpty || second.IsEmpty ? 0 : 100 * Indel.NormalizedSimilarityChar(first, second);
+#if NET6_0_OR_GREATER
+        if (UsesBuiltInIndelRatio && SpanTokenSet.TryScore(input1.AsSpan(), input2.AsSpan(), out double score))
+            return score;
+#endif
         var tokens1 = new HashSet<string>(input1.SplitByAnySpace());
         var tokens2 = new HashSet<string>(input2.SplitByAnySpace());
 
@@ -34,6 +42,32 @@ public abstract class TokenSetScorerBase : StrategySensitiveScorerBase
 
 internal static class TokenSetScorerHelpers
 {
+    internal static bool IsRawSingleToken(string input)
+    {
+        foreach (char symbol in input)
+            if (char.IsWhiteSpace(symbol)) return false;
+        return input.Length != 0;
+    }
+
+    internal static double ScoreTokens(FuzzySharp.Scorer scorer, string[] first, string[] second)
+    {
+        var tokens1 = new HashSet<string>(first);
+        var tokens2 = new HashSet<string>(second);
+        if (tokens1.Count == 0 || tokens2.Count == 0) return 0;
+        var intersection = GetIntersectionAndExcept(tokens1, tokens2);
+        return Score(scorer, true, intersection, tokens1, tokens2);
+    }
+
+    internal static bool TrySingleToken(ReadOnlySpan<char> input, out ReadOnlySpan<char> token)
+    {
+        int start = 0, end = input.Length;
+        while (start < end && char.IsWhiteSpace(input[start])) start++;
+        while (end > start && char.IsWhiteSpace(input[end - 1])) end--;
+        token = input.Slice(start, end - start);
+        foreach (char symbol in token)
+            if (char.IsWhiteSpace(symbol)) return false;
+        return true;
+    }
     /// <summary>
     /// Shared token-set scoring after the intersection and both differences are known.
     /// The collections are consumed: <paramref name="intersection"/> and list differences are sorted in place.

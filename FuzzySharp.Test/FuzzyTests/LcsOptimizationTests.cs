@@ -223,6 +223,62 @@ public class LcsOptimizationTests
         AssertWindowAlignment(pattern, text, expected);
     }
 
+    // Equal window distances defeat interval pruning, so the breadth-first
+    // search queues close to windowCount windows on its deepest levels. This
+    // fills both the queue shared with the scores (<= 256 windows) and the
+    // separate growing queue, and a single shared symbol must still be found.
+    [Theory]
+    [InlineData(9, 120, 60)]
+    [InlineData(9, 265, 7)]
+    [InlineData(9, 265, 130)]
+    [InlineData(9, 265, 258)]
+    [InlineData(33, 289, 150)]
+    [InlineData(9, 2000, 1000)]
+    [InlineData(65, 700, 333)]
+    public void PartialRatioWindowQueueSurvivesUnprunedLevels(int length, int textLength, int position)
+    {
+        var pattern = Enumerable.Range(1, length).ToArray();
+        var text = new int[textLength];
+        text[position] = length / 2 + 1;
+        AssertWindowAlignment(pattern, text, ReferencePartialRatio(pattern, text));
+    }
+
+    // Edge scans are skipped when the outer windows bound their LCS below the
+    // best window. Best alignments on, or just past, either edge must survive.
+    [Theory]
+    [InlineData(9, 1, 5)]
+    [InlineData(64, 1, 3)]
+    [InlineData(65, 1, 3)]
+    [InlineData(65, 2, 40)]
+    [InlineData(129, 1, 1)]
+    [InlineData(129, 7, 200)]
+    [InlineData(1025, 1, 2)]
+    [InlineData(1025, 3, 17)]
+    public void PartialRatioEdgeBoundsKeepBestEdgeAlignments(int length, int cut, int noise)
+    {
+        var random = new Random(length * 31 + cut * 7 + noise);
+        var pattern = RandomSequence(random, length);
+        var filler = Enumerable.Repeat(-1, noise).ToArray();
+        var head = pattern.Skip(cut).ToArray();
+        var body = pattern.Take(length - cut).ToArray();
+        var cases = new[]
+        {
+            head.Concat(filler).ToArray(),                                   // best prefix
+            filler.Concat(body).ToArray(),                                   // best suffix
+            pattern.Skip(1).Concat(filler).Concat(pattern.Take(length - 1)).ToArray(),
+            filler.Concat(body).Concat(new[] { -1 }).ToArray(),              // window ending before the tail
+            RandomSequence(random, length / 2).Concat(head).Concat(filler).ToArray()
+        };
+
+        foreach (var text in cases)
+        {
+            // The quadratic reference is costly for many long windows.
+            if (text.Length <= length || (length > 512 && text.Length > length + 64))
+                continue;
+            AssertWindowAlignment(pattern, text, ReferencePartialRatio(pattern, text));
+        }
+    }
+
     [Theory]
     [InlineData(63, 0, 17)]
     [InlineData(64, 1, 17)]

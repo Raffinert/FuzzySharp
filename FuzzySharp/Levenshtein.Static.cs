@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Edits;
+using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -74,20 +74,35 @@ public sealed partial class Levenshtein
             return GenericDistance(source, target, insertCost, deleteCost, replaceCost);
         }
 
-        using var patternMatchVector = PatternMatchVector.Create(source);
+        // A short char pattern (the shorter input after the swap) keeps its masks
+        // on the stack instead of building a pattern vector for one comparison.
+        if (typeof(T) == typeof(char) && replaceCost == 1 && source.Length <= ShortCharLevenshtein.MaxLength
+            && ShortCharLevenshtein.TryDistance(source, target, out int shortDistance))
+        {
+            return shortDistance;
+        }
+
+        // Longer char patterns reuse a per-thread vector, so the call allocates nothing.
+        using var oneOff = PatternMatchVector.CreateOneOff(source);
 
         if (replaceCost == 1)
         {
-            return Distance(patternMatchVector, target);
+            return Distance(oneOff.Vector, target);
         }
 
-        return Indel.DistanceImpl(patternMatchVector, target);
+        return Indel.DistanceImpl(oneOff.Vector, target);
     }
 
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Distance<T>(IPatternMatchVector<T> sourceVector, ReadOnlySpan<T> target) where T : IEquatable<T>
     {
+        // Folded per instantiation: char inputs use the sealed vector directly.
+        if (typeof(T) == typeof(char) && sourceVector is PatternMatchVectorChar chars)
+        {
+            return chars.LevenshteinDistance(target);
+        }
+
         if (sourceVector.Length <= 64)
         {
             return DistanceSingleULong(sourceVector, target);
@@ -676,8 +691,7 @@ public sealed partial class Levenshtein
             VN[b] = 0UL;
         }
 
-        var last = blocks - 1;
-        var highestBitMask = 1UL << ((m - 1) & 63);
+        var scoreShift = (m - 1) & 63;
         var dist = m;
 
         for (var i = 0; i < target.Length; i++)
@@ -689,6 +703,8 @@ public sealed partial class Levenshtein
             var carry = 0UL;
             var carryHP = 1UL;
             var carryHN = 0UL;
+            var hpLast = 0UL;
+            var hnLast = 0UL;
             for (var b = 0; b < blocks; b++)
             {
                 var pm = PMitem[b];
@@ -709,11 +725,9 @@ public sealed partial class Levenshtein
                 var hp = vn | ~(d0 | vp);
                 var hn = d0 & vp;
 
-                if (b == last)
-                {
-                    if ((hp & highestBitMask) != 0UL) dist++;
-                    if ((hn & highestBitMask) != 0UL) dist--;
-                }
+                // Branch-free: the sign of the update depends on the data.
+                hpLast = hp;
+                hnLast = hn;
 
                 var hpHigh = hp >> 63;
                 var hnHigh = hn >> 63;
@@ -728,6 +742,7 @@ public sealed partial class Levenshtein
                 carryHN = hnHigh;
             }
 
+            dist += (int)((hpLast >> scoreShift) & 1) - (int)((hnLast >> scoreShift) & 1);
         }
 
         return dist;
@@ -741,7 +756,7 @@ public sealed partial class Levenshtein
         // initial bitmask: lower m bits set
         var VP = m < 64 ? (1UL << m) - 1 : ulong.MaxValue;
         ulong VN = 0;
-        var highestBit = 1UL << (m - 1);
+        var scoreShift = m - 1;
         var dist = m;
 
         for (var i = 0; i < target.Length; i++)
@@ -755,8 +770,8 @@ public sealed partial class Levenshtein
             var HP = VN | ~(D0 | VP);
             var HN = D0 & VP;
 
-            if ((HP & highestBit) != 0) dist++;
-            if ((HN & highestBit) != 0) dist--;
+            // Branch-free: the sign of the update depends on the data.
+            dist += (int)((HP >> scoreShift) & 1) - (int)((HN >> scoreShift) & 1);
 
             // shift in
             HP = (HP << 1) | 1;

@@ -1,5 +1,20 @@
 # Changelog
 
+## v6.0.4
+
+- Added stack-backed character masks for short `Ratio` and score-only `PartialRatio` calls, retaining generic alignment and multiword search behavior.
+- Avoided partial-ratio window searches when the inputs have disjoint alphabets, including unequal-length inputs.
+- Skipped `PartialRatio` prefix/suffix scans when the exact scores of the outer windows prove that no edge can beat the best window.
+- Added a direct character LCS kernel (register state for one and two words, branch-free word carry), per-thread clean pattern tables and an open-addressed index for non-Latin-1 symbols, speeding up long `Ratio`, `TokenSetRatio` and `PartialRatio` and removing a dictionary allocation per pattern.
+- Levenshtein distance on characters reads masks straight from the pattern table instead of through the vector interface, keeps two-word patterns (65–128 units) in registers, and every bit-parallel Levenshtein path updates the score without data-dependent branches. The static `Levenshtein.Distance` keeps patterns up to 64 units, and ASCII ones up to 128, on the stack. Pattern tables gather Latin-1 presence in registers. The large Levenshtein benchmark drops from 2.36 to 1.70 ms per batch with instances and to 1.83 ms with the static API.
+- One-call APIs on long character inputs (`Fuzz.Ratio`, `Fuzz.PartialRatio` and the static `Levenshtein`, `Indel` and `LongestCommonSubsequence` methods) reuse two per-thread pattern vectors and allocate nothing. Per-thread pattern tables now keep the two largest tables: replacing only the first one made equal-length `PartialRatio` above 64 units allocate its tables (up to 66 KB) on every call once shorter inputs had filled the slots.
+- Replaced the partial-ratio window lists with the existing pooled scores buffer and skipped stack zero-initialization on short Unicode scoring paths.
+- `PartialRatio` returns 100 at once when the shorter string occurs in the longer one (ordinal), before building masks or renting buffers.
+- Cached weighted scoring skips token sort/set work when both the query and the candidate are single tokens, as stateless scoring already did; cached token-set scoring returns 0 for an empty query without splitting the candidate.
+- Added exact upper-bound exits to stateless and cached weighted scoring, plus single-token shortcuts.
+- Reused token preparation in weighted scoring; on .NET 6 and later, small built-in token sets use spans while preserving whitespace and culture-sensitive sorting semantics.
+- Added randomized Unicode, hash-collision, culture, allocation and distant-window regression tests, and optional three-way benchmarks against a pinned FuzzySharp revision and Lodestar.
+
 ## v6.0.3
 
 - Accelerated `PartialRatio` prefix and suffix scoring with incremental bit-parallel LCS rows while preserving full-window search and alignment tie ordering.
