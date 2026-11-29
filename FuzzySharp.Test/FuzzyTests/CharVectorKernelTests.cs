@@ -132,6 +132,31 @@ public class CharVectorKernelTests
     }
 
 #if NET8_0_OR_GREATER
+    // Both per-thread table slots must grow: after small pairs fill them, two
+    // large vectors at once (as partial ratio holds) still reuse their tables.
+    [Fact]
+    public void ThreadTableSlotsKeepTheTwoLargestTables()
+    {
+        string small = new string('a', 100), large = new string('b', 1024);
+        using (PatternMatchVector.Create(small.AsSpan()))
+        using (PatternMatchVector.Create(small.AsSpan())) { }
+        for (int round = 0; round < 3; round++)
+        {
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            using (PatternMatchVector.Create(large.AsSpan()))
+            using (PatternMatchVector.Create(large.AsSpan())) { }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+            if (round > 0)
+                Assert.True(allocated < 1024, $"round {round} allocated {allocated} B");
+        }
+        // Equal-length partial ratio holds a forward and a reversed vector.
+        string first = "x" + large.Substring(1), second = large.Substring(0, 1023) + "y";
+        Fuzz.PartialRatio(first, second);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Fuzz.PartialRatio(first, second);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     [Theory]
     [InlineData("abcdefgh", 1000)]
     [InlineData("abΩ漢", 300)]
@@ -139,9 +164,18 @@ public class CharVectorKernelTests
     {
         var random = new Random(length);
         string a = RandomText(random, alphabet, length), b = RandomText(random, alphabet, length + 7);
-        for (int i = 0; i < 16; i++) Levenshtein.Distance(a, b);
+        // Other one-call APIs on long char inputs share the per-thread vectors.
+        void All()
+        {
+            Levenshtein.Distance(a, b);
+            Fuzz.Ratio(a, b);
+            Fuzz.PartialRatio(a, b);
+            Indel.Distance(a.AsSpan(), b.AsSpan());
+            LongestCommonSubsequence.Similarity(a.AsSpan(), b.AsSpan());
+        }
+        for (int i = 0; i < 16; i++) All();
         long start = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 16; i++) Levenshtein.Distance(a, b);
+        for (int i = 0; i < 16; i++) All();
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - start);
     }
 #endif

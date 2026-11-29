@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Utils;
+using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Runtime.CompilerServices;
 
@@ -114,8 +114,8 @@ public sealed partial class Indel
     private static int DistanceImpl<T>(ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2) where T : IEquatable<T>
     {
-        using var patternMatchVector = PatternMatchVector.Create(s1);
-        return DistanceImpl(patternMatchVector, s2);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
+        return DistanceImpl(oneOff.Vector, s2);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -89,39 +89,41 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         _disposed = false;
     }
 
-    // One reusable vector per thread for the static Levenshtein API.
-    [ThreadStatic] private static PatternMatchVectorChar t_oneOff;
+    // Reusable vectors for one-call static APIs. Two cover the forward and
+    // reversed vectors that partial ratio holds at the same time; a vector is
+    // taken out of its slot while in use, so a further one is simply built.
+    [ThreadStatic] private static PatternMatchVectorChar t_oneOff0;
+    [ThreadStatic] private static PatternMatchVectorChar t_oneOff1;
 
-    /// <summary>
-    /// Levenshtein distance for a one-off char pattern without allocating a
-    /// vector: a per-thread instance is re-initialized, populated and disposed.
-    /// </summary>
-    internal static int OneOffLevenshteinDistance<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> text) where T : IEquatable<T>
+    /// <summary>An empty vector for <paramref name="length"/> symbols, reused when one is free.</summary>
+    internal static PatternMatchVectorChar RentOneOff(int length)
     {
-        if (typeof(T) != typeof(char))
-            ThrowNotChar(typeof(T));
-
-        int blocks = (source.Length + 63) >> 6;
-        PatternMatchVectorChar vector = t_oneOff;
-        // Taken while in use, so a nested call on this thread builds its own.
-        t_oneOff = null;
-        if (vector == null)
-            vector = new PatternMatchVectorChar(source.Length, estimatedNonAsciiCharCount: 8, blocks);
+        int blocks = (length + 63) >> 6;
+        PatternMatchVectorChar vector = t_oneOff0;
+        if (vector != null)
+        {
+            t_oneOff0 = null;
+        }
         else
-            vector.Initialize(source.Length, estimatedNonAsciiCharCount: 8, blocks, threadCacheAllowed: true);
+        {
+            vector = t_oneOff1;
+            t_oneOff1 = null;
+        }
 
-        try
-        {
-            ((IPatternMatchVectorImpl<T>)(object)vector).Populate(source);
-            return vector.LevenshteinDistance(text);
-        }
-        finally
-        {
-            vector.Dispose();
-            t_oneOff = vector;
-        }
+        if (vector == null)
+            return new PatternMatchVectorChar(length, estimatedNonAsciiCharCount: 8, blocks);
+        vector.Initialize(length, estimatedNonAsciiCharCount: 8, blocks, threadCacheAllowed: true);
+        return vector;
     }
 
+    /// <summary>Disposes a rented vector and keeps it for reuse; a second return is ignored.</summary>
+    internal static void ReturnOneOff(PatternMatchVectorChar vector)
+    {
+        if (vector._disposed) return;
+        vector.Dispose();
+        if (t_oneOff0 == null) t_oneOff0 = vector;
+        else if (t_oneOff1 == null) t_oneOff1 = vector;
+    }
 
     public void Populate(ReadOnlySpan<char> source)
     {
@@ -712,9 +714,16 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             presenceWord = 0;
         }
 
+        // Keep the two largest tables: replacing only slot 0 left slot 1 with a
+        // small table for good, so two large vectors at once (forward and
+        // reversed partial ratio) allocated a new table on every call.
         if (t_fixedData0 == null) t_fixedData0 = data;
         else if (t_fixedData1 == null) t_fixedData1 = data;
-        else if (t_fixedData0.Length < data.Length) t_fixedData0 = data;
+        else if (t_fixedData0.Length <= t_fixedData1.Length)
+        {
+            if (t_fixedData0.Length < data.Length) t_fixedData0 = data;
+        }
+        else if (t_fixedData1.Length < data.Length) t_fixedData1 = data;
     }
 
     public void Dispose()

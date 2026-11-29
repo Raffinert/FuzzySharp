@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Utils;
+using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -101,8 +101,8 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         if (len1 > len2)
             throw new ArgumentException("Requires s1.Length <= s2.Length");
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
-        return PartialRatioImpl(patternMatchVector, s1, s2, cutoff);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
+        return PartialRatioImpl(oneOff.Vector, s1, s2, cutoff);
     }
 
     /// <summary>
@@ -315,8 +315,8 @@ internal static class PartialRatioStrategy<T> where T : IEquatable<T>
         }
         else
         {
-            using var reversedVector = PatternMatchVector.CreateReversed(s1);
-            suffix = ScanEdge(reversedVector, tail, reverse: true);
+            using var reversed = PatternMatchVector.CreateOneOff(s1, reversed: true);
+            suffix = ScanEdge(reversed.Vector, tail, reverse: true);
         }
         if (suffix.Score > res.Score && suffix.Score >= cutoff)
         {

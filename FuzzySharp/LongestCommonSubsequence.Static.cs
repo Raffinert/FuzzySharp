@@ -1,4 +1,4 @@
-﻿using Raffinert.FuzzySharp.Edits;
+using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -33,9 +33,9 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return DistanceImpl(patternMatchVector, s2);
+        return DistanceImpl(oneOff.Vector, s2);
     }
 
     private static int DistanceImpl<T>(IPatternMatchVector<T> s1Vector,
@@ -295,9 +295,9 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
-        using var patternMatchVector = PatternMatchVector.Create(s1);
+        using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return SimilarityImpl(patternMatchVector, s2);
+        return SimilarityImpl(oneOff.Vector, s2);
     }
 
     internal static int SimilarityImpl<T>(IPatternMatchVector<T> s1Vector,
