@@ -452,15 +452,25 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
     }
 
-    // Reinterprets a char element of a generic span; callers check T == char.
+    // Reinterprets a char element of a generic span. Every caller tests
+    // T == char first; the check below keeps a future caller that forgets
+    // from reading memory as the wrong type, and the JIT removes it for char.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static char At<T>(ReadOnlySpan<T> text, int index) =>
+    internal static char At<T>(ReadOnlySpan<T> text, int index)
+    {
+        if (typeof(T) != typeof(char))
+            ThrowNotChar(typeof(T));
 #if NETSTANDARD2_1
         // No Unsafe in this surface; .NET Core JITs elide this box for T == char.
-        (char)(object)text[index];
+        return (char)(object)text[index];
 #else
-        Unsafe.As<T, char>(ref Unsafe.AsRef(in text[index]));
+        return Unsafe.As<T, char>(ref Unsafe.AsRef(in text[index]));
 #endif
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNotChar(Type type) =>
+        throw new InvalidOperationException($"PatternMatchVectorChar.At requires char elements, not {type}.");
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool TryGetNonAsciiOffset(char key, out int offset)

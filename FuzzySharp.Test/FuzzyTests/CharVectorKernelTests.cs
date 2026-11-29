@@ -141,6 +141,17 @@ public class CharVectorKernelTests
         Assert.Equal(ReferenceLcs(pattern, text), LongestCommonSubsequence.Similarity(pattern.AsSpan(), text.AsSpan()));
     }
 
+    // At reinterprets elements as char; any other element type must throw
+    // instead of reading memory as the wrong type.
+    [Fact]
+    public void ElementReinterpretationRejectsNonCharSpans()
+    {
+        Assert.Equal('b', PatternMatchVectorChar.At<char>("ab".AsSpan(), 1));
+        Assert.Throws<InvalidOperationException>(() => PatternMatchVectorChar.At<byte>(new byte[] { 1, 2 }, 1));
+        Assert.Throws<InvalidOperationException>(() => PatternMatchVectorChar.At<int>(new[] { 1 }, 0));
+        Assert.Throws<InvalidOperationException>(() => PatternMatchVectorChar.At<string>(new[] { "a" }, 0));
+    }
+
     [Theory]
     [InlineData(typeof(Raffinert.FuzzySharp.SimilarityRatio.Strategy.SingleWordCharPartialRatio), "Calculate")]
     [InlineData(typeof(Raffinert.FuzzySharp.SimilarityRatio.Strategy.SingleWordCharPartialRatio), "EqualUnicode")]
