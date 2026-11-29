@@ -2,7 +2,7 @@ param(
     [int]$Affinity = 1024,
     [int]$IterationCount = 7,
     [int]$IterationTimeMs = 200,
-    # 0 selects 5 warmups with DOTNET_TieredCompilation=0, or 20 with the default JIT. Under a
+    # 0 selects 5 warmups with DOTNET_TieredCompilation=0, or 50 with the default JIT. Under a
     # single-CPU affinity the default JIT was observed to tier up only after several seconds
     # in a process, so five 200 ms warmups let that transition land inside measurements.
     [int]$WarmupCount = 0,
@@ -17,8 +17,6 @@ $ErrorActionPreference = 'Stop'
 # stages and need about 50 warmups (CharFastPaths-README, Default JIT section).
 if ($WarmupCount -le 0) { $WarmupCount = if ($DefaultJit) { 50 } else { 5 } }
 $repo = Split-Path -Parent $PSScriptRoot
-$revision = '52d30eae62e4222014d789d30dd0de8c5e07bb4d'
-$source = Join-Path $repo 'artifacts/lodestar-source'
 $output = Join-Path $repo ('artifacts/lodestar-comparison/' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $baselineAssembly = $null
@@ -37,27 +35,16 @@ if ($BaselineRef) {
     if ($LASTEXITCODE) { throw 'Baseline build failed' }
     $baselineAssembly = Join-Path $baselineRoot 'FuzzySharp/bin/Release/net10.0/FuzzySharp.PerformanceBaseline.dll'
 }
-if (!(Test-Path -LiteralPath (Join-Path $source '.git'))) {
-    git clone --filter=blob:none --no-checkout https://github.com/CyrilB1531/lodestar.git $source
-    if ($LASTEXITCODE) { throw 'Lodestar clone failed' }
-}
-git -C $source sparse-checkout set src/Lodestar.Fuzzy src/Lodestar.Text src/Lodestar.Abstractions src/Shared
-if ($LASTEXITCODE) { throw 'Sparse checkout failed' }
-git -C $source fetch origin $revision --depth 1
-if ($LASTEXITCODE) { throw 'Cannot fetch pinned Lodestar revision' }
-git -C $source checkout --detach $revision
-if ($LASTEXITCODE) { throw 'Lodestar checkout failed' }
-dotnet build (Join-Path $source 'src/Lodestar.Fuzzy/Lodestar.Fuzzy.csproj') -c Release -f net10.0 -p:GeneratePackageOnBuild=false -v minimal
-if ($LASTEXITCODE) { throw 'Lodestar build failed' }
-$oldRoot = $env:FuzzySharpLodestarRoot
 $oldBaseline = $env:FuzzySharpPerformanceBaseline
 try {
-    $env:FuzzySharpLodestarRoot = Join-Path $source 'src/Lodestar.Fuzzy/bin/Release/net10.0'
+    # Lodestar comes from its published NuGet package (FuzzySharp.Benchmarks.csproj).
     $env:FuzzySharpPerformanceBaseline = $baselineAssembly
     $project = Join-Path $PSScriptRoot 'FuzzySharp.Benchmarks.csproj'
     dotnet build $project -c Release -t:Rebuild -p:GeneratePackageOnBuild=false -v minimal
     if ($LASTEXITCODE) { throw 'Benchmark build failed' }
-    @("Lodestar revision: $revision", "Raffinert revision: $(git -C $repo rev-parse HEAD)",
+    $lodestar = (Get-ChildItem (Join-Path $PSScriptRoot 'bin/Release') -Recurse -Filter 'Lodestar.*.dll' |
+        Sort-Object Name | ForEach-Object { "$($_.BaseName) $($_.VersionInfo.ProductVersion)" }) -join '; '
+    @("Lodestar packages: $lodestar", "Raffinert revision: $(git -C $repo rev-parse HEAD)",
       "Before revision: $baselineCommit; default JIT: $DefaultJit",
       "Affinity: $Affinity; warmups: $WarmupCount; iterations: $IterationCount; target ms: $IterationTimeMs; launches: $LaunchCount",
       'No outlier removal; Lodestar scores compared with tolerance 1e-9; optional Before scores checked exactly.',
@@ -82,7 +69,6 @@ try {
     }
 }
 finally {
-    $env:FuzzySharpLodestarRoot = $oldRoot
     $env:FuzzySharpPerformanceBaseline = $oldBaseline
 }
 Write-Host "Results: $output"

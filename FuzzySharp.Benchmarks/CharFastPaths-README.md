@@ -3,9 +3,19 @@
 This local experiment compares the character fast paths with the unchanged
 Raffinert.FuzzySharp 6.0.3 library sources at
 [`ac2e0a2`](https://github.com/Raffinert/FuzzySharp/commit/ac2e0a280bbed232174c38f18c8ed1df36ecc7bf)
-and the unmodified Lodestar source build at
-[`52d30ea`](https://github.com/CyrilB1531/lodestar/tree/52d30eae62e4222014d789d30dd0de8c5e07bb4d).
-The earlier [Lodestar comparison](Lodestar-README.md) remains a separate historical
+and Lodestar. The tables below were measured against an unmodified Lodestar
+source build at
+[`52d30ea`](https://github.com/CyrilB1531/lodestar/tree/52d30eae62e4222014d789d30dd0de8c5e07bb4d)
+(unreleased Lodestar.Fuzzy 0.5.1). The runner now references the published
+`Lodestar.Fuzzy` 0.5.0 package instead, which brings `Lodestar.Text` 0.7.0 and
+`Lodestar.Abstractions` 0.2.0, so no Lodestar checkout or build is needed. All
+388 scores agree with that package as well, and a repeat of 24 workloads
+(Original, 0016-Cyrillic-Equal, 0065-Cyrillic-Near, 0128-ASCII-Near and
+1024-Mixed-Near for all four operations, plus extraction) measured the package
+within 0.98–1.02× of the source build in 23 of them, with identical allocations;
+0065-Cyrillic-Near TokenSetRatio measured 0.91×, in a run where Before moved by
+0.95× (`artifacts/optimization-nuget-lodestar`). The earlier
+[Lodestar comparison](Lodestar-README.md) remains a separate historical
 measurement of 6.0.3.
 
 ## Changes under test

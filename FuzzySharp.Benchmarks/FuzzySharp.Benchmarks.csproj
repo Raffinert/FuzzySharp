@@ -20,13 +20,15 @@
     <ProjectReference Include="..\FuzzySharp\FuzzySharp.csproj" />
   </ItemGroup>
 
-  <PropertyGroup Condition="'$(FuzzySharpLodestarRoot)' != ''">
+  <!-- Lodestar comparison against the published package. Lodestar.Fuzzy 0.5.0
+       brings Lodestar.Text 0.7.0 and Lodestar.Abstractions 0.2.0; override with
+       -p:LodestarFuzzyVersion=... to compare another release. -->
+  <PropertyGroup>
+    <LodestarFuzzyVersion Condition="'$(LodestarFuzzyVersion)' == ''">0.5.0</LodestarFuzzyVersion>
     <DefineConstants>$(DefineConstants);LODESTAR_COMPARISON</DefineConstants>
   </PropertyGroup>
-  <ItemGroup Condition="'$(FuzzySharpLodestarRoot)' != ''">
-    <Reference Include="Lodestar.Fuzzy" HintPath="$(FuzzySharpLodestarRoot)/Lodestar.Fuzzy.dll" />
-    <Reference Include="Lodestar.Text" HintPath="$(FuzzySharpLodestarRoot)/Lodestar.Text.dll" />
-    <Reference Include="Lodestar.Abstractions" HintPath="$(FuzzySharpLodestarRoot)/Lodestar.Abstractions.dll" />
+  <ItemGroup>
+    <PackageReference Include="Lodestar.Fuzzy" Version="$(LodestarFuzzyVersion)" />
   </ItemGroup>
 
   <!-- Compare-Performance.ps1 sets this environment property for this build

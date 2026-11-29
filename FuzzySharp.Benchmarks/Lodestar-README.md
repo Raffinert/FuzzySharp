@@ -146,9 +146,17 @@ From the repository root in PowerShell:
 ./FuzzySharp.Benchmarks/Compare-Lodestar.ps1 -VerifyOnly
 ```
 
-The runner pins the Lodestar commit, restores dependencies, builds both libraries,
-records the candidate commit and local diff summary, verifies scores, and runs
-the selected benchmarks. Sources and reports are under ignored `artifacts/`.
-Keep `run.txt`, `scores.csv` and `benchmarks/results/*` together. The optional
-`FuzzySharpLodestarRoot` build property is inherited by BenchmarkDotNet's child
-build; normal solution builds and package consumers have no Lodestar dependency.
+The measurements above used the source build named at the top. The runner has
+since moved to the published `Lodestar.Fuzzy` 0.5.0 package (with
+`Lodestar.Text` 0.7.0 and `Lodestar.Abstractions` 0.2.0), referenced by
+`FuzzySharp.Benchmarks.csproj`; override it with `-p:LodestarFuzzyVersion=...`.
+All 388 scores agree with that package as they did with the source build; see
+[CharFastPaths-README](CharFastPaths-README.md) for the timing check.
+
+The runner restores dependencies, builds the benchmarks (and, with
+`-BaselineRef`, the Before library under a renamed assembly), records the
+candidate commit, Lodestar package versions and local diff summary, verifies
+scores, and runs the selected benchmarks. Reports are under ignored
+`artifacts/`. Keep `run.txt`, `scores.csv` and `benchmarks/results/*` together.
+Only the benchmark project references Lodestar; the library package has no
+Lodestar dependency.
