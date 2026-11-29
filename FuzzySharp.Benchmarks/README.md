@@ -1,9 +1,8 @@
 # Benchmarks
 
-See [the Lodestar comparison](Lodestar-README.md) for the separately pinned
-Lodestar.Fuzzy source build, score checks, representative workloads and runner.
-The [character fast-path experiment](CharFastPaths-README.md) compares subsequent
-local optimizations with FuzzySharp 6.0.3 and Lodestar.
+[Character scoring fast paths](CharFastPaths-README.md) compares this version
+with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
+checks and the representative workloads.
 
 ## Measured build versus Classic
 
