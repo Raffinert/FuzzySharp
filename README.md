@@ -519,15 +519,16 @@ Selected fixed-input API comparisons (mean time per operation):
 | ExtractOne | 5.449 ± 0.019 μs | 19.320 ± 0.253 μs | 3.55× |
 | ExtractAll | 5.633 ± 0.016 μs | 19.372 ± 0.176 μs | 3.44× |
 
-The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. The `FuzzySharp` row below is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch:
+The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word; Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and its distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row below is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch. This table was measured on **2026-11-29** with the same profile, Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0):
 
 | Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
 |--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
-| NaiveDp              | 146.787 ms | 1.2307 ms | 1.4173 ms |  1.00 | 14500.0000 | 12500.0000 | 275312720 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 105.555 ms | 0.0896 ms | 0.1032 ms |  0.72 |          - |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.087 ms | 0.4391 ms | 0.5056 ms |  0.66 |          - |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.226 ms | 0.0315 ms | 0.0363 ms |  0.06 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   2.399 ms | 0.0065 ms | 0.0075 ms |  0.02 |          - |          - |      2080 B |       0.000 |
+| NaiveDp              | 149.669 ms | 0.7123 ms | 0.8203 ms |  1.00 | 14500.0000 | 12500.0000 | 275312720 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.772 ms | 0.0789 ms | 0.0909 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.560 ms | 0.5835 ms | 0.6720 ms |  0.65 |          - |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.360 ms | 0.0249 ms | 0.0286 ms |  0.06 |          - |          - |           - |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.768 ms | 0.0030 ms | 0.0034 ms |  0.01 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   2.360 ms | 0.0059 ms | 0.0068 ms |  0.02 |          - |          - |      2080 B |       0.000 |
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
