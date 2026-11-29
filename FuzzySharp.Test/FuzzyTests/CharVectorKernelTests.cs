@@ -131,6 +131,32 @@ public class CharVectorKernelTests
         }
     }
 
+    // A cached one-off vector must not root the arrays it returned to the pools:
+    // a pooled table for a huge pattern would otherwise outlive the pool's own
+    // trimming on every thread that ever saw one.
+    [Fact]
+    public void CachedOneOffVectorsHoldNoArrays()
+    {
+        string asciiPattern = new string('a', 300_000);
+        string unicodePattern = new string(Enumerable.Range(0, 5_000).Select(i => (char)(0x0400 + i % 200)).ToArray());
+        Assert.Equal(1, LongestCommonSubsequence.Similarity(asciiPattern.AsSpan(), "a".AsSpan()));
+        Assert.Equal(unicodePattern.Length - 1, Levenshtein.Distance(unicodePattern, "Ѐ"));
+        Fuzz.PartialRatio(unicodePattern, unicodePattern.Substring(1) + "x");
+
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var instanceFlags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        int cached = 0;
+        foreach (string slot in new[] { "t_oneOff0", "t_oneOff1" })
+        {
+            object vector = typeof(PatternMatchVectorChar).GetField(slot, flags).GetValue(null);
+            if (vector == null) continue;
+            cached++;
+            foreach (string field in new[] { "_fixedData", "_buffer", "_slots" })
+                Assert.Null(typeof(PatternMatchVectorChar).GetField(field, instanceFlags).GetValue(vector));
+        }
+        Assert.True(cached > 0);
+    }
+
 #if NET8_0_OR_GREATER
     // Both per-thread table slots must grow: after small pairs fill them, two
     // large vectors at once (as partial ratio holds) still reuse their tables.

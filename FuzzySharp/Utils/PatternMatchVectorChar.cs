@@ -739,5 +739,12 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             ArrayPool<uint>.Shared.Return(_slots);
             _pool.Return(_buffer);
         }
+
+        // A disposed vector may stay cached for reuse (RentOneOff); holding the
+        // returned arrays would keep a large pooled table alive after the pool
+        // drops it, bypassing the per-thread cache limit.
+        _fixedData = null;
+        _buffer = null;
+        _slots = null;
     }
 }
