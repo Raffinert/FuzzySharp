@@ -19,10 +19,11 @@ public static partial class ResultExtractor
 
         private static ExtractedResult<T> ExtractOneParallelCore<T>(
             IList<T> choices,
-            Func<T, double> scoreSelector,
+            Func<T, double, double> scoreSelector,
             double cutoff,
             ParallelOptions parallelOptions)
         {
+            var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
             var sync = new object();
             var globalBest = new BestCandidate<T>();
 
@@ -34,7 +35,12 @@ public static partial class ResultExtractor
                 (index, _, localBest) =>
                 {
                     var choice = choices[index];
-                    localBest.Consider(choice, scoreSelector(choice), index, cutoff);
+                    // Ties go to the lower index, which may be visited later, so
+                    // a score equal to the local best must still be exact.
+                    var bound = localBest.HasValue
+                        ? ScoreCutoff.NextDown(localBest.Candidate.Score)
+                        : cutoffBound;
+                    localBest.Consider(choice, scoreSelector(choice, bound), index, cutoff);
                     return localBest;
                 },
                 localBest =>
@@ -55,11 +61,12 @@ public static partial class ResultExtractor
 
         private static IEnumerable<ExtractedResult<T>> ExtractTopParallelCore<T>(
             IList<T> choices,
-            Func<T, double> scoreSelector,
+            Func<T, double, double> scoreSelector,
             int limit,
             double cutoff,
             ParallelOptions parallelOptions)
         {
+            var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
             ValidateLimit(limit);
             if (limit == 0 || choices.Count == 0)
                 return [];
@@ -70,7 +77,7 @@ public static partial class ResultExtractor
             {
                 System.Threading.Tasks.Parallel.For(0, choices.Count, parallelOptions ?? DefaultParallelOptions, index =>
                 {
-                    scores[index] = scoreSelector(choices[index]);
+                    scores[index] = scoreSelector(choices[index], cutoffBound);
                 });
 
                 var heap = new MinHeap<ScoredCandidate<T>>(comparer);
@@ -107,10 +114,11 @@ public static partial class ResultExtractor
             var materializedChoices = GetIndexedChoices(choices);
             var result = new ExtractedResult<T>[materializedChoices.Count];
             var processedQuery = processor(query);
+            var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
 
             System.Threading.Tasks.Parallel.ForEach(materializedChoices, parallelOptions ?? DefaultParallelOptions, (choice, _, index) =>
             {
-                double score = scorer.Score(processedQuery, processor(extractor(choice)));
+                double score = ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), cutoffBound);
                 if (score >= cutoff)
                 {
                     result[index] = new ExtractedResult<T>(choice, score, (int)index);
@@ -124,10 +132,11 @@ public static partial class ResultExtractor
             var materializedChoices = GetIndexedChoices(choices);
             var result = new ExtractedResult<string>[materializedChoices.Count];
             var processedQuery = processor(query);
+            var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
 
             System.Threading.Tasks.Parallel.ForEach(materializedChoices, parallelOptions ?? DefaultParallelOptions, (choice, _, index) =>
             {
-                double score = scorer.Score(processedQuery, processor(choice));
+                double score = ScoreCutoff.Score(scorer, processedQuery, processor(choice), cutoffBound);
                 if (score >= cutoff)
                 {
                     result[index] = new ExtractedResult<string>(choice, score, (int)index);
@@ -145,21 +154,21 @@ public static partial class ResultExtractor
         {
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(extractor(query));
-            return ExtractOneParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(extractor(choice))), cutoff, parallelOptions);
+            return ExtractOneParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(extractor(choice)), bound), cutoff, parallelOptions);
         }
 
         public static ExtractedResult<string> ExtractOne(string query, IEnumerable<string> choices, Func<string, string> processor, IRatioScorer calculator, double cutoff = 0, ParallelOptions parallelOptions = null)
         {
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(query);
-            return ExtractOneParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(choice)), cutoff, parallelOptions);
+            return ExtractOneParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(choice), bound), cutoff, parallelOptions);
         }
 
         public static ExtractedResult<T> ExtractOne<T>(string query, IEnumerable<T> choices, Func<T, string> extractor, Func<string, string> processor, IRatioScorer calculator, double cutoff = 0, ParallelOptions parallelOptions = null)
         {
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(query);
-            return ExtractOneParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(extractor(choice))), cutoff, parallelOptions);
+            return ExtractOneParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(extractor(choice)), bound), cutoff, parallelOptions);
         }
 
         public static IEnumerable<ExtractedResult<T>> ExtractSorted<T>(T query, IEnumerable<T> choices, Func<T, string> extractor, Func<string, string> processor, IRatioScorer calculator, double cutoff = 0, ParallelOptions parallelOptions = null)
@@ -185,7 +194,7 @@ public static partial class ResultExtractor
 
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(extractor(query));
-            return ExtractTopParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(extractor(choice))), limit, cutoff, parallelOptions);
+            return ExtractTopParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(extractor(choice)), bound), limit, cutoff, parallelOptions);
         }
 
         public static IEnumerable<ExtractedResult<string>> ExtractTop(string query, IEnumerable<string> choices, Func<string, string> processor, IRatioScorer calculator, int limit, double cutoff = 0, ParallelOptions parallelOptions = null)
@@ -196,7 +205,7 @@ public static partial class ResultExtractor
 
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(query);
-            return ExtractTopParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(choice)), limit, cutoff, parallelOptions);
+            return ExtractTopParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(choice), bound), limit, cutoff, parallelOptions);
         }
 
         public static IEnumerable<ExtractedResult<T>> ExtractTop<T>(string query, IEnumerable<T> choices, Func<T, string> extractor, Func<string, string> processor, IRatioScorer calculator, int limit, double cutoff = 0, ParallelOptions parallelOptions = null)
@@ -207,7 +216,7 @@ public static partial class ResultExtractor
 
             var materializedChoices = GetIndexedChoices(choices);
             var processedQuery = processor(query);
-            return ExtractTopParallelCore(materializedChoices, choice => calculator.Score(processedQuery, processor(extractor(choice))), limit, cutoff, parallelOptions);
+            return ExtractTopParallelCore(materializedChoices, (choice, bound) => ScoreCutoff.Score(calculator, processedQuery, processor(extractor(choice)), bound), limit, cutoff, parallelOptions);
         }
     }
 }

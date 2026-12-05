@@ -1,4 +1,4 @@
-[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
+﻿[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
 
 ## Terms of use<sup>[?](https://github.com/Tyrrrz/.github/blob/master/docs/why-so-political.md)</sup>
 
@@ -29,7 +29,7 @@ Use Raffinert.FuzzySharp when you need to:
 - Match strings while ignoring word order, duplicate words, case, punctuation, or abbreviations.
 - Reuse cached scorers for one-to-many comparisons.
 - Run extraction pipelines sequentially or in parallel.
-- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly.
+- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly, plus OSA, Damerau-Levenshtein, Jaro, Jaro-Winkler, Hamming, Prefix and Postfix.
 
 ## Contents
 
@@ -216,6 +216,19 @@ Extraction uses `WeightedRatio` and `Full` preprocessing by default. Override th
 ```csharp
 Process.ExtractOne("cowboys", new[] { "Atlanta Falcons", "New York Jets", "New York Giants", "Dallas Cowboys" }, s => s, ScorerCache.Get<DefaultRatioScorer>());
 // (string: Dallas Cowboys, score: 57.14285714285714, index: 3)
+```
+
+### All-Pairs Scoring (`Cdist`)
+
+`Process.Cdist` scores every query against every choice and returns a `double[queries, choices]` matrix, like RapidFuzz's `cdist`. With `DefaultRatioScorer` on .NET 8+, short queries are packed into SIMD lanes and scored together.
+
+```csharp
+string[] queries = { "new york mets", "chicago cubs" };
+string[] choices = { "New York Yankees", "Chicago Cubs", "New York Mets" };
+
+// Defaults as in RapidFuzz: simple ratio, no preprocessing.
+double[,] scores = Process.Cdist(queries, choices, processor: StringPreprocessor.Full, maxDegreeOfParallelism: -1);
+// scores[0, 2] == 100: "new york mets" vs "New York Mets" after full preprocessing
 ```
 
 ### Generic Type Extraction
@@ -424,16 +437,43 @@ int distance = Levenshtein.Distance("kitten", "sitting");
 double similarity = Levenshtein.NormalizedSimilarity("kitten", "sitting");
 // 0.5714285714285714
 
+// With a cutoff: a distance above it is returned as scoreCutoff + 1
+int capped = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
+// 3
+
 // Edit operations to transform one string into another
 EditOp[] ops = Levenshtein.GetEditOps("kitten", "sitting");
 // [REPLACE(0, 0), REPLACE(4, 4), INSERT(6, 6)]
 ```
 
+With a cutoff, long inputs (over 128 characters) only compute the band of the bit-parallel matrix that an alignment within the cutoff can pass through, so a tight cutoff is much faster than computing the full distance.
+
+### Other Distance Metrics
+
+`OSA`, `DamerauLevenshtein`, `Jaro`, `JaroWinkler`, `Hamming`, `Prefix` and `Postfix` follow RapidFuzz and have the same `Distance`, `Similarity`, `NormalizedDistance` and `NormalizedSimilarity` methods, with an optional `scoreCutoff`:
+
+```csharp
+int osa = OSA.Distance("CA", "ABC");
+// 3 (no substring is edited twice)
+int damerau = DamerauLevenshtein.Distance("CA", "ABC");
+// 2
+double jaro = Jaro.Similarity("MARTHA", "MARHTA");
+// 0.944...
+double jaroWinkler = JaroWinkler.Similarity("MARTHA", "MARHTA");             // prefixWeight: 0.1
+// 0.961...
+int hamming = Hamming.Distance("karolin", "kathrin");
+// 3 (different lengths count the extra elements as mismatches; pad: false throws instead)
+int prefix = Prefix.Similarity("prefix", "prelude");
+// 3
+int postfix = Postfix.Similarity("walking", "talking");
+// 6
+```
+
 ### Instance Distance Classes
 
-The `Levenshtein`, `Indel`, and `LongestCommonSubsequence` classes also offer an **instance API** for one-to-many comparisons. The constructor pre-computes a bit-parallel pattern match vector from the source string, which is then reused across all subsequent calls. This avoids rebuilding the internal data structure on every comparison, giving a significant speedup when comparing one source against many targets.
+The `Levenshtein`, `Indel`, `LongestCommonSubsequence`, `Jaro` and `JaroWinkler` classes also offer an **instance API** for one-to-many comparisons. The constructor pre-computes a bit-parallel pattern match vector from the source string, which is then reused across all subsequent calls. This avoids rebuilding the internal data structure on every comparison, giving a significant speedup when comparing one source against many targets.
 
-All three implement `IDisposable` -- use `using` to return pooled arrays.
+All of them implement `IDisposable` -- use `using` to return pooled arrays.
 
 #### Levenshtein Instance
 
@@ -487,6 +527,20 @@ int distance = lcs.DistanceFrom("chicago white sox");
 // 8
 ```
 
+#### Jaro and JaroWinkler Instances
+
+`Jaro` and `JaroWinkler` index the source once: 64-bit masks when it has up to 64 characters, a position index otherwise. `SimilarityWith` and `DistanceFrom` return exactly what the static methods return with the source as the first argument, and accept a `scoreCutoff`. Instances are safe to share between threads.
+
+```csharp
+using var jaro = new Jaro("MARTHA");
+double similarity = jaro.SimilarityWith("MARHTA");
+// 0.944...
+
+using var jaroWinkler = new JaroWinkler("MARTHA", prefixWeight: 0.1);
+double score = jaroWinkler.SimilarityWith("MARHTA", scoreCutoff: 0.9);
+// 0.961...
+```
+
 ## String Preprocessors
 <p align="right"><a href="https://dotnetfiddle.net/cIQ6PB">Run .NET fiddle</a></p>
 
@@ -504,21 +558,38 @@ Fuzz.Ratio("new york mets", "NEW YORK METS", StringPreprocessor.Full);
 
 ## Performance
 
-The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch; the 9 B is BenchmarkDotNet measurement noise.
+The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch.
 
-Measured on **2026-11-29** with Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0): BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 11.0.100, Windows 11, Intel Core Ultra 9 275HX, pinned to one performance core (logical CPU 10), tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed.
+Measured on **2026-12-05** with Raffinert.FuzzySharp 7.0.0 (PR 41 head, [bf4130d](https://github.com/Raffinert/FuzzySharp/commit/bf4130d)) and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0): BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 10.0.115, Ubuntu 24.04 cloud VM, Intel Xeon 2.70 GHz (4 cores, AVX-512), pinned to one core (logical CPU 1), tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed. This host is slower than the desktop of the previous measurement, so compare the ratios rather than the absolute times.
 
-| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
-|--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
-| NaiveDp              | 150.396 ms | 0.7066 ms | 0.6264 ms |  1.00 | 14000.0000 | 12000.0000 | 275313728 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.774 ms | 0.0902 ms | 0.0799 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.541 ms | 0.4166 ms | 0.3693 ms |  0.65 |          - |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.343 ms | 0.0320 ms | 0.0284 ms |  0.06 |          - |          - |           - |       0.000 |
-| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.771 ms | 0.0035 ms | 0.0031 ms |  0.01 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.830 ms | 0.0052 ms | 0.0046 ms |  0.01 |          - |          - |         9 B |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.703 ms | 0.0028 ms | 0.0025 ms |  0.01 |          - |          - |      2080 B |       0.000 |
+| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Allocated   | Alloc Ratio |
+|--------------------- |-----------:|----------:|----------:|------:|-----------:|------------:|------------:|
+| NaiveDp              | 243.520 ms | 6.1344 ms | 5.4380 ms |  1.00 |  1000.0000 | 275312720 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 153.307 ms | 8.1017 ms | 7.1820 ms |  0.63 |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) | 143.047 ms | 3.0124 ms | 2.6704 ms |  0.59 |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |  17.741 ms | 1.6513 ms | 1.4639 ms |  0.07 |          - |           - |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   2.661 ms | 0.0997 ms | 0.0884 ms |  0.01 |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   2.936 ms | 0.0570 ms | 0.0505 ms |  0.01 |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   2.805 ms | 0.1172 ms | 0.1039 ms |  0.01 |          - |      2080 B |       0.000 |
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
+
+### Linear-time Jaro
+
+For inputs longer than 64 characters, Jaro and Jaro-Winkler run in O(m + n). Each symbol of the first string has a chain of its positions and a pointer to the first one that is still free. Both edges of the matching window only move forward, so each pointer skips a position once and never moves back. RapidFuzz scans multiword bit masks instead, which costs O(n · ⌈m / 64⌉), so the gap grows with the length. When the first string fits in 64 characters, one 64-bit mask per symbol handles a second string of any length.
+
+The same 20 pairs per length (half a text and a copy with 2% edits, half two unrelated texts) were run through both libraries. Every sum of scores is bit-for-bit equal to RapidFuzz's. Times are mean per pair. Raffinert.FuzzySharp ran under BenchmarkDotNet on .NET 10 with tiered compilation off. RapidFuzz C++ ([194bcb3](https://github.com/rapidfuzz/rapidfuzz-cpp/commit/194bcb3)) was built with g++ 13 `-O3 -march=native` and timed natively as the median of 15 runs. There is no interop on either side. Both ran on the same 4-core Linux x64 cloud VM (Intel Xeon), on **2026-12-05**.
+
+| Length | Metric | RapidFuzz C++ | Raffinert.FuzzySharp | Speedup |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | Jaro | 948 ns | 591 ns | 1.6× |
+| 100 | Jaro-Winkler | 945 ns | 631 ns | 1.5× |
+| 1,000 | Jaro | 17.8 μs | 5.4 μs | 3.3× |
+| 1,000 | Jaro-Winkler | 17.8 μs | 5.1 μs | 3.5× |
+| 10,000 | Jaro | 408 μs | 54 μs | 7.6× |
+| 10,000 | Jaro-Winkler | 409 μs | 51 μs | 8.1× |
+
+The C++ program and the steps to rerun it are in the [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md). This comparison is for single pairs; RapidFuzz's SIMD batch scorer (`process.cdist` over many short strings) was not measured.
 
 ## Migration Notes
 
@@ -579,7 +650,7 @@ public sealed class CustomScorer : IRatioScorer
 }
 ```
 
-The optional `scoreCutoff` argument was removed from Indel, Levenshtein, and longest-common-subsequence distance and similarity APIs. Compute the result first and apply any threshold explicitly:
+The optional `scoreCutoff` argument was removed from Indel, Levenshtein, and longest-common-subsequence distance and similarity APIs (v7 restores it). Compute the result first and apply any threshold explicitly:
 
 ```csharp
 // v5
@@ -591,6 +662,31 @@ bool isWithinCutoff = distance <= 2;
 ```
 
 This does not remove extraction filtering: `Process` and `ResultExtractor` still accept `cutoff`, now as a `double`. Raw edit distances and unnormalized similarity counts remain `int`; normalized distance and similarity values remain `double` in the range 0–1.
+
+### From Raffinert.FuzzySharp v6 to v7
+
+Scorers and distance APIs accept a score cutoff again. Below the cutoff a scorer returns 0, and the built-in ones skip work for pairs that cannot reach it:
+
+```csharp
+double score = Fuzz.WeightedRatio("new york mets", "atlanta braves", scoreCutoff: 80);
+// 0 (the exact score is below 80)
+
+int distance = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
+// 3 (= scoreCutoff + 1: the distance exceeds the cutoff)
+```
+
+- `IRatioScorer` gained `double Score(string input1, string input2, double scoreCutoff)` and `ICachedRatioScorer` gained `double Score(string input2, double scoreCutoff)` (likewise the generic interfaces). Scorers derived from `ScorerBase` inherit a default that scores in full and filters. A class that implements an interface directly must add the method, for example:
+
+```csharp
+public double Score(string input1, string input2, double scoreCutoff)
+{
+    double score = Score(input1, input2);
+    return score >= scoreCutoff ? score : 0;
+}
+```
+
+- `WeightedRatioScorer` is `sealed`; wrap it instead of deriving from it.
+- Extraction passes the cutoff, the current best (`ExtractOne`) or the lowest kept score (`ExtractTop`) to the scorer, so custom scorers that implement the cutoff method can skip work too.
 
 ## Credits
 

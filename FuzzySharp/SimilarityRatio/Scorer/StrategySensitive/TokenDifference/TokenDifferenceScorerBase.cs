@@ -29,4 +29,8 @@ public abstract class TokenDifferenceScorerBase : StrategySensitiveScorerBase<st
 
         return Score(input1, input2);
     }
+
+    /// <inheritdoc/>
+    public double Score(string input1, string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(Score(input1, input2), scoreCutoff);
 }

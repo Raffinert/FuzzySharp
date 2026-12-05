@@ -5,6 +5,7 @@ using Raffinert.FuzzySharp.PreProcess;
 using Raffinert.FuzzySharp.SimilarityRatio;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 
 namespace Raffinert.FuzzySharp;
 
@@ -19,6 +20,39 @@ public static class Process
     /// </summary>
     /// <returns>A new ProcessBuilder instance</returns>
     public static ProcessBuilder Configure() => new ProcessBuilder();
+
+    /// <summary>
+    /// Scores every query against every choice and returns the matrix
+    /// <c>[queries.Count, choices.Count]</c>, as RapidFuzz's <c>cdist</c>. Each cell
+    /// equals <c>scorer.Score(processor(query), processor(choice), cutoff)</c>: the
+    /// score, or 0 below <paramref name="cutoff"/>.
+    /// <para>
+    /// With <c>DefaultRatioScorer</c> (simple ratio) on .NET 8 or later, queries of
+    /// up to 64 characters are packed into the lanes of a 256-bit vector (up to 16
+    /// at a time) and scored together. <c>WeightedRatioScorer</c> and longer ratio
+    /// queries reuse a cached scorer per query.
+    /// </para>
+    /// </summary>
+    /// <param name="queries">Queries; one result row each.</param>
+    /// <param name="choices">Choices; one result column each.</param>
+    /// <param name="processor">Preprocessor for queries and choices. Default: none, as in RapidFuzz.</param>
+    /// <param name="scorer">Scorer. Default: simple ratio (<c>DefaultRatioScorer</c>), as in RapidFuzz.</param>
+    /// <param name="cutoff">Minimum score; lower scores are returned as 0.</param>
+    /// <param name="maxDegreeOfParallelism">1 (default) runs on the calling thread; -1 uses all cores; a positive number limits the workers.</param>
+    /// <param name="cancellationToken">Cancels the computation.</param>
+    public static double[,] Cdist(
+        IReadOnlyList<string> queries,
+        IReadOnlyList<string> choices,
+        Func<string, string> processor = null,
+        IRatioScorer scorer = null,
+        double cutoff = 0,
+        int maxDegreeOfParallelism = 1,
+        System.Threading.CancellationToken cancellationToken = default)
+    {
+        processor ??= StringPreprocessor.None;
+        scorer ??= ScorerCache.Get<DefaultRatioScorer>();
+        return CdistExecutor.Run(queries, choices, processor, scorer, cutoff, maxDegreeOfParallelism, cancellationToken);
+    }
 
     #region ExtractAll
     /// <summary>

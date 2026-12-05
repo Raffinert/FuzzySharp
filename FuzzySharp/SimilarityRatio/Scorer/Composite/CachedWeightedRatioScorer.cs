@@ -33,6 +33,17 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
 
     public double Score(string input2)
     {
+        return ScoreCore(input2, double.NegativeInfinity);
+    }
+
+    /// <inheritdoc/>
+    public double Score(string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(ScoreCore(input2, ScoreCutoff.InclusiveBound(scoreCutoff)), scoreCutoff);
+
+    // Mirrors WeightedRatioScorer: a component is skipped only when its scaled
+    // maximum cannot exceed both scoreBound and the best score so far.
+    private double ScoreCore(string input2, double scoreBound)
+    {
         int len1 = _input1.Length;
         int len2 = input2.Length;
 
@@ -41,19 +52,35 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
             return 0;
         }
 
-        double baseRatio = _baseRatioScorer.Score(input2);
+        double lenRatio = (double)Math.Max(len1, len2) / Math.Min(len1, len2);
+        double partialScale = lenRatio > 8 ? .6 : PartialScale;
+        bool prune = scoreBound > double.NegativeInfinity;
+
+        if (prune)
+        {
+            double upperBound = Math.Max(ScoreCutoff.IndelRatioUpperBound(len1, len2),
+                lenRatio >= 1.5 ? 100 * partialScale : MaxScaledScore);
+            if (upperBound <= scoreBound)
+                return upperBound;
+        }
+
+        // As in WeightedRatioScorer, a base ratio not above scoreBound may be 0.
+        double baseRatio = prune
+            ? _baseRatioScorer.Score(input2, ScoreCutoff.NextUp(scoreBound))
+            : _baseRatioScorer.Score(input2);
         if (baseRatio >= MaxScaledScore)
             return baseRatio;
 
-        double lenRatio = (double)Math.Max(len1, len2) / Math.Min(len1, len2);
-        double partialScale = lenRatio > 8 ? .6 : PartialScale;
-
         if (lenRatio >= 1.5)
         {
+            if (prune && 100 * partialScale <= Math.Max(baseRatio, scoreBound))
+                return baseRatio;
             double partial = Fuzz.PartialRatio(_input1, input2) * partialScale;
             if (partial >= Math.Max(baseRatio, 100 * UnbaseScale * partialScale))
                 return partial;
             if (_input1IsSingleToken && TokenSetScorerHelpers.IsRawSingleToken(input2))
+                return Math.Max(baseRatio, partial);
+            if (prune && 100 * UnbaseScale * partialScale <= Math.Max(Math.Max(baseRatio, partial), scoreBound))
                 return Math.Max(baseRatio, partial);
             double partialSor = _tokenSortScorer.Score(input2) * UnbaseScale * partialScale;
             if (partialSor >= Math.Max(baseRatio, Math.Max(partial, 100 * UnbaseScale * partialScale)))
@@ -64,6 +91,8 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
         }
 
         if (_input1IsSingleToken && TokenSetScorerHelpers.IsRawSingleToken(input2))
+            return baseRatio;
+        if (prune && MaxScaledScore <= Math.Max(baseRatio, scoreBound))
             return baseRatio;
         double tokenSort = _tokenSortScorer.Score(input2) * UnbaseScale;
         if (tokenSort >= MaxScaledScore)

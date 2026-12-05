@@ -21,6 +21,10 @@ public sealed class CachedDefaultRatioScorer : CachedSimpleRatioScorerBase
     }
 
     protected override CachedScorer Scorer => input2 => _strategy.Calculate(input2);
+
+    /// <inheritdoc/>
+    public override double Score(string input2, double scoreCutoff) =>
+        _strategy.Calculate(input2, scoreCutoff);
     public override void Dispose()
     {
         if (_isStrategyOwner)

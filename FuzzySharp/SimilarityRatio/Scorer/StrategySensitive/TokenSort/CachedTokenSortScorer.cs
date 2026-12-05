@@ -27,6 +27,11 @@ public sealed class CachedTokenSortScorer : ICachedRatioScorer
         return _strategy.Calculate(sorted2);
     }
 
+    /// <inheritdoc/>
+    public double Score(string input2, double scoreCutoff) =>
+        _strategy.Calculate(input2.NormalizeSpacesAndSort(), scoreCutoff);
+
+
     public void Dispose()
     {
         if(_isStrategyOwner)

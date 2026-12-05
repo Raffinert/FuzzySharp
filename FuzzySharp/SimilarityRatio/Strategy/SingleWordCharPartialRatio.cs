@@ -15,24 +15,26 @@ namespace Raffinert.FuzzySharp.SimilarityRatio.Strategy;
 [SkipLocalsInit]
 internal static class SingleWordCharPartialRatio
 {
-    internal static double Calculate(ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+    // initialBest (a fraction in [0, 1)) is the score a window must beat; the
+    // result is at least initialBest, and exact whenever it is above it.
+    internal static double Calculate(ReadOnlySpan<char> first, ReadOnlySpan<char> second, double initialBest = 0)
     {
         if (first.IsEmpty || second.IsEmpty) return first.IsEmpty && second.IsEmpty ? 100 : 0;
         if (first.Length > second.Length) { var temp = first; first = second; second = temp; }
         if (first.Length == second.Length)
-            return IsAscii(first) && IsAscii(second) ? EqualAscii(first, second) : EqualUnicode(first, second);
+            return IsAscii(first) && IsAscii(second) ? EqualAscii(first, second, initialBest) : EqualUnicode(first, second, initialBest);
         Span<ulong> masks = stackalloc ulong[256];
         Span<char> keys = stackalloc char[128];
-        double best = Core(first, second, 0, masks, keys);
+        double best = Core(first, second, initialBest, masks, keys);
         return best * 100;
     }
 
-    private static double EqualUnicode(ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+    private static double EqualUnicode(ReadOnlySpan<char> first, ReadOnlySpan<char> second, double initialBest)
     {
         Span<ulong> masks = stackalloc ulong[256];
         Span<char> keys = stackalloc char[128];
         Span<ulong> matches = stackalloc ulong[64];
-        double best = EqualUnicodeCore(first, second, masks, keys, matches, 0);
+        double best = EqualUnicodeCore(first, second, masks, keys, matches, initialBest);
         if (best < 1) best = EqualUnicodeCore(second, first, masks, keys, matches, best);
         return best * 100;
     }
@@ -73,10 +75,10 @@ internal static class SingleWordCharPartialRatio
 
     // Equal lengths have no interior windows. Keep their ASCII row loop small:
     // there is no pattern object, pooled work queue, or per-symbol hash dispatch.
-    private static double EqualAscii(ReadOnlySpan<char> first, ReadOnlySpan<char> second)
+    private static double EqualAscii(ReadOnlySpan<char> first, ReadOnlySpan<char> second, double initialBest)
     {
         Span<ulong> masks = stackalloc ulong[128];
-        double best = EqualAsciiCore(first, second, masks, 0);
+        double best = EqualAsciiCore(first, second, masks, initialBest);
         if (best < 1) best = EqualAsciiCore(second, first, masks, best);
         return best * 100;
     }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 
@@ -535,6 +535,60 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     }
 
     /// <summary>
+    /// LCS length when it is at least <paramref name="scoreCutoff"/>; otherwise
+    /// some value below it. Patterns of three or more words update only the
+    /// words inside the Ukkonen band of each row (see
+    /// <see cref="LongestCommonSubsequence.FirstBandWord"/>). T must be char.
+    /// </summary>
+    internal int Similarity<T>(ReadOnlySpan<T> text, int scoreCutoff)
+    {
+        if (scoreCutoff > Length || scoreCutoff > text.Length) return 0;
+        if (!LongestCommonSubsequence.IsBandNarrower(Length, text.Length, scoreCutoff))
+            return Similarity(text);
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        int bandLeft = Length - scoreCutoff;
+        int bandRight = text.Length - scoreCutoff;
+        int tail = Length & 63;
+
+        ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(blocks) : null;
+        Span<ulong> state = rented == null ? stackalloc ulong[blocks] : rented.AsSpan(0, blocks);
+        try
+        {
+            state.Fill(ulong.MaxValue);
+            if (tail != 0) state[blocks - 1] = (1UL << tail) - 1;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                int offset;
+                ulong[] source;
+                if (key <= 255u)
+                {
+                    if ((data[_asciiPresenceOffset + (key >> 6)] & (1UL << (key & 63))) == 0) continue;
+                    source = data;
+                    offset = key * blocks;
+                }
+                else if (!TryGetNonAsciiOffset(key, out offset)) continue;
+                else source = _buffer;
+
+                int first = LongestCommonSubsequence.FirstBandWord(i, bandRight);
+                int last = LongestCommonSubsequence.LastBandWord(i, bandLeft, blocks);
+                LongestCommonSubsequence.AdvanceMultiWordRow(
+                    state.Slice(first, last - first),
+                    new ReadOnlySpan<ulong>(source, offset + first, last - first));
+            }
+            return LongestCommonSubsequence.CountZeroBits(state, Length);
+        }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<ulong>.Shared.Return(rented);
+        }
+    }
+
+    /// <summary>
     /// Uniform-cost Levenshtein distance from this pattern to <paramref name="text"/>
     /// (Myers/Hyyrö), reading masks straight from the table. The score update is
     /// branch-free: its sign depends on the data and mispredicts on varying pairs.
@@ -640,6 +694,69 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             if (rented != null)
                 ArrayPool<ulong>.Shared.Return(rented);
         }
+    }
+
+    /// <summary>
+    /// Uniform Levenshtein distance when it is at most <paramref name="maxDistance"/>;
+    /// otherwise some value above it. Patterns of three or more words update only
+    /// the words inside the Ukkonen band (see <see cref="Levenshtein.LevenshteinBand"/>).
+    /// T must be char.
+    /// </summary>
+    internal int LevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
+    {
+        if (Levenshtein.UseSmallBand(Length, text.Length, maxDistance))
+            return SmallBandLevenshteinDistance(text, maxDistance);
+        if (!Levenshtein.IsBandNarrower(Length, text.Length, maxDistance))
+            return LevenshteinDistance(text);
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        ulong[] masks = ArrayPool<ulong>.Shared.Rent(2 * blocks);
+        int[] scores = ArrayPool<int>.Shared.Rent(blocks);
+        try
+        {
+            var band = new Levenshtein.LevenshteinBand(masks.AsSpan(0, blocks), masks.AsSpan(blocks, blocks),
+                scores.AsSpan(0, blocks), Length, text.Length, maxDistance);
+            int zeroOffset = _zeroMaskOffset;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong[] source = data;
+                int offset;
+                if (key <= 255u) offset = key * blocks;
+                else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
+                else offset = zeroOffset;
+                band.Range(i, out int first, out int last);
+                band.Advance(new ReadOnlySpan<ulong>(source, offset, blocks), first, last);
+            }
+            return band.Distance;
+        }
+        finally
+        {
+            ArrayPool<ulong>.Shared.Return(masks);
+            ArrayPool<int>.Shared.Return(scores);
+        }
+    }
+
+    private int SmallBandLevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        int zeroOffset = _zeroMaskOffset;
+        var band = new Levenshtein.SmallBand(Length, text.Length, maxDistance);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char key = At(text, i);
+            ulong[] source = data;
+            int offset;
+            if (key <= 255u) offset = key * blocks;
+            else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
+            else offset = zeroOffset;
+            if (!band.Step(new ReadOnlySpan<ulong>(source, offset, blocks))) break;
+        }
+        return band.Distance;
     }
 
     // Reinterprets a char element of a generic span. Every caller tests

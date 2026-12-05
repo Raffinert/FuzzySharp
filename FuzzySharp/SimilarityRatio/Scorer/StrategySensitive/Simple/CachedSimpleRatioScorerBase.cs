@@ -9,4 +9,9 @@ public abstract class CachedSimpleRatioScorerBase : ICachedRatioScorer
     {
         return Scorer(input2);
     }
+
+    /// <inheritdoc/>
+    public virtual double Score(string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(Score(input2), scoreCutoff);
+
 }

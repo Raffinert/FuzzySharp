@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Edits;
+﻿using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -21,11 +21,13 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as <c>scoreCutoff + 1</c>.</param>
     /// <returns>The LCS distance (max(len1, len2) - LCS length).</returns>
     public static int Distance<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -33,9 +35,13 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
+        // The LCS is at most the shorter length, so the distance is at least the difference.
+        if (DistanceCutoff.Exceeds(Math.Abs(s1.Length - s2.Length), scoreCutoff))
+            return scoreCutoff.Value + 1;
+
         using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return DistanceImpl(oneOff.Vector, s2);
+        return DistanceCutoff.Distance(DistanceImpl(oneOff.Vector, s2), scoreCutoff);
     }
 
     private static int DistanceImpl<T>(IPatternMatchVector<T> s1Vector,
@@ -202,15 +208,17 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum normalized distance. A distance above it is returned as 1.</param>
     /// <returns>Normalized distance (0 = identical, 1 = completely different).</returns>
     public static double NormalizedDistance<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
         if ((s1.IsEmpty && !s2.IsEmpty) || (!s1.IsEmpty && s2.IsEmpty))
         {
-            return 1;
+            return DistanceCutoff.NormalizedDistance(1, scoreCutoff);
         }
 
         if (processor != null)
@@ -220,12 +228,12 @@ public sealed partial class LongestCommonSubsequence
         }
 
         if (s1.IsEmpty || s2.IsEmpty)
-            return 0.0;
+            return DistanceCutoff.NormalizedDistance(0.0, scoreCutoff);
 
         int maximum = Math.Max(s1.Length, s2.Length);
         double normDist = Distance(s1, s2) / (double)maximum;
 
-        return normDist;
+        return DistanceCutoff.NormalizedDistance(normDist, scoreCutoff);
     }
 
     /// <summary>
@@ -235,16 +243,18 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional minimum normalized similarity. A similarity below it is returned as 0.</param>
     /// <returns>Normalized similarity (1 = identical, 0 = completely different).</returns>
     public static double NormalizedSimilarity<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
 
         if (s1.IsEmpty || s2.IsEmpty)
         {
-            return 0;
+            return DistanceCutoff.NormalizedSimilarity(0, scoreCutoff);
         }
 
         if (processor != null)
@@ -255,7 +265,7 @@ public sealed partial class LongestCommonSubsequence
 
         double normSim = 1.0 - NormalizedDistance(s1, s2);
 
-        return normSim;
+        return DistanceCutoff.NormalizedSimilarity(normSim, scoreCutoff);
     }
 
     /// <summary>
@@ -283,11 +293,13 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional minimum similarity. A similarity below it is returned as 0.</param>
     /// <returns>The length of the LCS.</returns>
     public static int Similarity<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -295,9 +307,15 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
+        if (scoreCutoff.HasValue && Math.Min(s1.Length, s2.Length) < scoreCutoff.Value)
+            return 0;
+
         using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return SimilarityImpl(oneOff.Vector, s2);
+        if (scoreCutoff is > 0)
+            return DistanceCutoff.Similarity(SimilarityImpl(oneOff.Vector, s2, scoreCutoff.Value), scoreCutoff);
+
+        return DistanceCutoff.Similarity(SimilarityImpl(oneOff.Vector, s2), scoreCutoff);
     }
 
     internal static int SimilarityImpl<T>(IPatternMatchVector<T> s1Vector,
@@ -312,6 +330,93 @@ public sealed partial class LongestCommonSubsequence
             : BlockSimilaritySingleULong(s1Vector, s2);
 
         return sim;
+    }
+
+    /// <summary>
+    /// LCS length when it is at least <paramref name="scoreCutoff"/>; otherwise
+    /// some value below <paramref name="scoreCutoff"/>. A positive cutoff limits
+    /// the computation to the Ukkonen band that every common subsequence of that
+    /// length lies in, so only the words of each row inside the band are updated.
+    /// </summary>
+    internal static int SimilarityImpl<T>(IPatternMatchVector<T> s1Vector,
+        ReadOnlySpan<T> s2, int scoreCutoff) where T : IEquatable<T>
+    {
+        if (scoreCutoff > s1Vector.Length || scoreCutoff > s2.Length)
+            return 0;
+
+        if (typeof(T) == typeof(char) && s1Vector is PatternMatchVectorChar chars)
+            return chars.Similarity(s2, scoreCutoff);
+
+        if (!IsBandNarrower(s1Vector.Length, s2.Length, scoreCutoff))
+            return SimilarityImpl(s1Vector, s2);
+
+        return BandedSimilarityMultipleULongs(s1Vector, s2, scoreCutoff);
+    }
+
+    /// <summary>
+    /// True when the Ukkonen band for <paramref name="scoreCutoff"/> covers
+    /// fewer words per row than the full pattern, so banding saves work.
+    /// The one- and two-word kernels are not banded.
+    /// </summary>
+    internal static bool IsBandNarrower(int len1, int len2, int scoreCutoff)
+    {
+        if (scoreCutoff <= 0)
+            return false;
+        int words = (len1 + 63) >> 6;
+        if (words < 3)
+            return false;
+        long fullBand = (long)(len1 - scoreCutoff) + 1 + (len2 - scoreCutoff);
+        return fullBand / 64 + 2 < words;
+    }
+
+    // A common subsequence of length L >= scoreCutoff can match pattern
+    // position j with text position r only when r - (len2 - L) <= j <= r + (len1 - L):
+    // at most r matches come before it and at most len1 - j - 1 after it.
+    // Row r therefore only updates words [FirstBandWord, LastBandWord).
+    // Words left of the band keep their state and pass no carry; words right
+    // of it keep their initial state until the band reaches them. Both only
+    // drop paths outside the band, so the result never exceeds the LCS and
+    // equals it whenever the LCS reaches the cutoff.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int FirstBandWord(int row, int bandRight) =>
+        row > bandRight ? (row - bandRight) >> 6 : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int LastBandWord(int row, int bandLeft, int words) =>
+        (int)Math.Min(words, ((long)row + bandLeft + 64) >> 6);
+
+    private static int BandedSimilarityMultipleULongs<T>(IPatternMatchVector<T> s1Vector,
+        ReadOnlySpan<T> s2, int scoreCutoff) where T : IEquatable<T>
+    {
+        int len1 = s1Vector.Length;
+        int words = (len1 + 63) >> 6;
+        int bandLeft = len1 - scoreCutoff;
+        int bandRight = s2.Length - scoreCutoff;
+
+        var scratch = words > 64 ? ArrayPool<ulong>.Shared.Rent(words) : null;
+        Span<ulong> S = scratch == null ? stackalloc ulong[words] : scratch.AsSpan(0, words);
+        try
+        {
+            S.Fill(ulong.MaxValue);
+            int rem = len1 & 63;
+            if (rem != 0)
+                S[words - 1] = (1UL << rem) - 1;
+
+            for (int row = 0; row < s2.Length; row++)
+            {
+                var U = s1Vector.GetOrZero(s2[row]);
+                int first = FirstBandWord(row, bandRight);
+                int last = LastBandWord(row, bandLeft, words);
+                AdvanceMultiWordRow(S.Slice(first, last - first), U.Slice(first, last - first));
+            }
+
+            return CountZeroBits(S, len1);
+        }
+        finally
+        {
+            if (scratch != null)
+                ArrayPool<ulong>.Shared.Return(scratch);
+        }
     }
 
     /// <summary>

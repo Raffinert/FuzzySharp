@@ -25,6 +25,11 @@ public sealed class CachedTokenDifferenceScorer : ICachedRatioScorer
         return _scorer.Calculate(tokens2);
     }
 
+    /// <inheritdoc/>
+    public double Score(string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(Score(input2), scoreCutoff);
+
+
     public void Dispose()
     {
         _scorer.Dispose();

@@ -211,6 +211,12 @@ public class ExtractSelectionOneBenchmarks
         {
             return Score(preprocessor(input1), preprocessor(input2));
         }
+
+        public double Score(string input1, string input2, double scoreCutoff)
+        {
+            double score = Score(input1, input2);
+            return score >= scoreCutoff ? score : 0;
+        }
     }
 
     private sealed class CheapCachedScorer : ICachedRatioScorer
@@ -218,6 +224,12 @@ public class ExtractSelectionOneBenchmarks
         public double Score(string input2)
         {
             return ScoreFromChoice(input2);
+        }
+
+        public double Score(string input2, double scoreCutoff)
+        {
+            double score = Score(input2);
+            return score >= scoreCutoff ? score : 0;
         }
 
         public void Dispose()
@@ -343,6 +355,12 @@ public class ExtractSelectionTopBenchmarks
         {
             return Score(preprocessor(input1), preprocessor(input2));
         }
+
+        public double Score(string input1, string input2, double scoreCutoff)
+        {
+            double score = Score(input1, input2);
+            return score >= scoreCutoff ? score : 0;
+        }
     }
 
     private sealed class CheapCachedScorer : ICachedRatioScorer
@@ -350,6 +368,12 @@ public class ExtractSelectionTopBenchmarks
         public double Score(string input2)
         {
             return ScoreFromChoice(input2);
+        }
+
+        public double Score(string input2, double scoreCutoff)
+        {
+            double score = Score(input2);
+            return score >= scoreCutoff ? score : 0;
         }
 
         public void Dispose()
@@ -505,6 +529,12 @@ public class ExtractSelectionFocusedBenchmarks
         {
             return Score(preprocessor(input1), preprocessor(input2));
         }
+
+        public double Score(string input1, string input2, double scoreCutoff)
+        {
+            double score = Score(input1, input2);
+            return score >= scoreCutoff ? score : 0;
+        }
     }
 
     private sealed class CheapCachedScorer : ICachedRatioScorer
@@ -512,6 +542,12 @@ public class ExtractSelectionFocusedBenchmarks
         public double Score(string input2)
         {
             return ScoreFromChoice(input2);
+        }
+
+        public double Score(string input2, double scoreCutoff)
+        {
+            double score = Score(input2);
+            return score >= scoreCutoff ? score : 0;
         }
 
         public void Dispose()

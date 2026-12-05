@@ -1,6 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace Raffinert.FuzzySharp.Utils;
 
@@ -16,57 +21,75 @@ internal static class SequenceUtils
         ref ReadOnlySpan<char> source,
         ref ReadOnlySpan<char> target)
     {
-        var startIndex = 0;
-        var sourceEnd = source.Length;
-        var targetEnd = target.Length;
-
-        while (startIndex < sourceEnd && startIndex < targetEnd && source[startIndex] == target[startIndex])
-        {
-            startIndex++;
-        }
-
-        while (startIndex < sourceEnd && startIndex < targetEnd &&
-               source[sourceEnd - 1] == target[targetEnd - 1])
-        {
-            sourceEnd--;
-            targetEnd--;
-        }
-
-        var suffixLength = source.Length - sourceEnd;
-        source = source[startIndex..sourceEnd];
-        target = target[startIndex..targetEnd];
-
-        return (startIndex, suffixLength);
+        int prefixLength = CommonPrefix(source, target);
+        int suffixLength = CommonSuffix(source.Slice(prefixLength), target.Slice(prefixLength));
+        source = source.Slice(prefixLength, source.Length - prefixLength - suffixLength);
+        target = target.Slice(prefixLength, target.Length - prefixLength - suffixLength);
+        return (prefixLength, suffixLength);
     }
 
+    /// <summary>Length of the common prefix; vectorized on .NET 8+ for bitwise-comparable types such as char.</summary>
     public static int CommonPrefix<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2) where T : IEquatable<T>
     {
-        int prefixLength = 0;
+#if NET8_0_OR_GREATER
+        return s1.CommonPrefixLength(s2);
+#else
         int minLength = Math.Min(s1.Length, s2.Length);
-        for (int i = 0; i < minLength; i++)
-        {
-            if (!s1[i].Equals(s2[i]))
-            {
-                break;
-            }
-            prefixLength++;
-        }
-        return prefixLength;
+        int i = 0;
+        while (i < minLength && s1[i].Equals(s2[i])) i++;
+        return i;
+#endif
     }
 
+    /// <summary>Length of the common suffix; chars are compared 32, 16 or 8 at a time on .NET 8+.</summary>
     public static int CommonSuffix<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2) where T : IEquatable<T>
     {
-        int suffixLength = 0;
         int minLength = Math.Min(s1.Length, s2.Length);
-        for (int i = 1; i <= minLength; i++)
+        s1 = s1.Slice(s1.Length - minLength);
+        s2 = s2.Slice(s2.Length - minLength);
+        // Most pairs differ at the very end; answer those without vector setup.
+        if (minLength == 0 || !s1[minLength - 1].Equals(s2[minLength - 1])) return 0;
+        int n = 1;
+#if NET8_0_OR_GREATER
+        if (typeof(T) == typeof(char))
         {
-            if (!s1[^i].Equals(s2[^i]))
+            ref ushort ra = ref Unsafe.As<T, ushort>(ref MemoryMarshal.GetReference(s1));
+            ref ushort rb = ref Unsafe.As<T, ushort>(ref MemoryMarshal.GetReference(s2));
+            if (Vector512.IsHardwareAccelerated)
             {
-                break;
+                for (; n + 32 <= minLength; n += 32)
+                {
+                    nuint at = (nuint)(minLength - n - 32);
+                    // 32 lanes: bits 0-31, lane 31 is the last element.
+                    ulong mismatch = ~Vector512.Equals(Vector512.LoadUnsafe(ref ra, at), Vector512.LoadUnsafe(ref rb, at))
+                        .ExtractMostSignificantBits() << 32;
+                    if (mismatch != 0) return n + BitOperations.LeadingZeroCount(mismatch);
+                }
             }
-            suffixLength++;
+            if (Vector256.IsHardwareAccelerated)
+            {
+                for (; n + 16 <= minLength; n += 16)
+                {
+                    nuint at = (nuint)(minLength - n - 16);
+                    uint mismatch = ~Vector256.Equals(Vector256.LoadUnsafe(ref ra, at), Vector256.LoadUnsafe(ref rb, at))
+                        .ExtractMostSignificantBits() << 16;
+                    if (mismatch != 0) return n + BitOperations.LeadingZeroCount(mismatch);
+                }
+            }
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (; n + 8 <= minLength; n += 8)
+                {
+                    nuint at = (nuint)(minLength - n - 8);
+                    uint mismatch = ~Vector128.Equals(Vector128.LoadUnsafe(ref ra, at), Vector128.LoadUnsafe(ref rb, at))
+                        .ExtractMostSignificantBits() << 24;
+                    if (mismatch != 0) return n + BitOperations.LeadingZeroCount(mismatch);
+                }
+            }
         }
-        return suffixLength;
+#endif
+        while (n < minLength && s1[minLength - 1 - n].Equals(s2[minLength - 1 - n])) n++;
+        return n;
     }
 
     public static (int PrefixLength, int SuffixLength) CommonAffix<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2) where T : IEquatable<T>
@@ -87,28 +110,11 @@ internal static class SequenceUtils
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static (int PrefixLength, int SuffixLength) TrimCommonAffix<T>(ref ReadOnlySpan<T> source, ref ReadOnlySpan<T> target) where T : IEquatable<T>
     {
-        var startIndex = 0;
-        var sourceEnd = source.Length;
-        var targetEnd = target.Length;
-
-        while (startIndex < sourceEnd && startIndex < targetEnd && EqualityComparer<T>.Default.Equals(source[startIndex], target[startIndex]))
-        {
-            startIndex++;
-        }
-        while (startIndex < sourceEnd && startIndex < targetEnd && EqualityComparer<T>.Default.Equals(source[sourceEnd - 1], target[targetEnd - 1]))
-        {
-            sourceEnd--;
-            targetEnd--;
-        }
-
-        var sourceLength = sourceEnd - startIndex;
-        var targetLength = targetEnd - startIndex;
-
-        var suffixLength = source.Length - sourceEnd;
-        source = source.Slice(startIndex, sourceLength);
-        target = target.Slice(startIndex, targetLength);
-
-        return (startIndex, suffixLength);
+        int prefixLength = CommonPrefix(source, target);
+        int suffixLength = CommonSuffix(source.Slice(prefixLength), target.Slice(prefixLength));
+        source = source.Slice(prefixLength, source.Length - prefixLength - suffixLength);
+        target = target.Slice(prefixLength, target.Length - prefixLength - suffixLength);
+        return (prefixLength, suffixLength);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

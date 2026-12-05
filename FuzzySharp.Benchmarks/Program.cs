@@ -2,6 +2,12 @@
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Running;
 
+if (args.Length == 2 && args[0] == "--dump-jaro-pairs")
+{
+    Raffinert.FuzzySharp.Benchmarks.JaroBenchmarks.DumpPairs(args[1]);
+    return;
+}
+
 #if LODESTAR_COMPARISON
 if (args.Contains("--probe-lodestar-ties"))
 {

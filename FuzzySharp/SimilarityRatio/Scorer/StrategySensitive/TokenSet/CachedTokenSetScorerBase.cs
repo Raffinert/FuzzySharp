@@ -43,6 +43,11 @@ public abstract class CachedTokenSetScorerBase(string input1) : ICachedRatioScor
         return TokenSetScorerHelpers.Score(Scorer, UsesBuiltInIndelRatio, intersection, difference1, tokens2);
     }
 
+    /// <inheritdoc/>
+    public double Score(string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(Score(input2), scoreCutoff);
+
+
     /// <summary>
     /// True only when the scorer strategy is the built-in Indel ratio,
     /// which lets token-set scoring use exact length-based shortcuts.
