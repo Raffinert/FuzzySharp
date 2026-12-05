@@ -4,13 +4,28 @@ using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
 
-public class WeightedRatioScorer : ScorerBase
+public class WeightedRatioScorer : ScorerBase, IScoreCutoffScorer
 {
     private const double UnbaseScale = .95;
     private const double PartialScale = .90;
     private const double MaxScaledScore = UnbaseScale * 100;
 
     public override double Score(string input1, string input2)
+    {
+        return ScoreCore(input1, input2, double.NegativeInfinity);
+    }
+
+    // A derived scorer may override Score; only the exact type can skip work.
+    double IScoreCutoffScorer.Score(string input1, string input2, double scoreBound) =>
+        GetType() == typeof(WeightedRatioScorer)
+            ? ScoreCore(input1, input2, scoreBound)
+            : Score(input1, input2);
+
+    // The result is the maximum of the base ratio and of component scores that
+    // cannot exceed their scaled maxima (100 * scale). A component is skipped
+    // only when its maximum is not above both scoreBound and the best score
+    // found so far, so any score above scoreBound is exact.
+    private static double ScoreCore(string input1, string input2, double scoreBound)
     {
         int len1 = input1.Length;
         int len2 = input2.Length;
@@ -20,19 +35,32 @@ public class WeightedRatioScorer : ScorerBase
             return 0;
         }
 
+        double lenRatio = (double)Math.Max(len1, len2) / Math.Min(len1, len2);
+        double partialScale = lenRatio > 8 ? .6 : PartialScale;
+        bool prune = scoreBound > double.NegativeInfinity;
+
+        if (prune)
+        {
+            double upperBound = Math.Max(ScoreCutoff.IndelRatioUpperBound(len1, len2),
+                lenRatio >= 1.5 ? 100 * partialScale : MaxScaledScore);
+            if (upperBound <= scoreBound)
+                return upperBound;
+        }
+
         double baseRatio = Fuzz.Ratio(input1, input2);
         if (baseRatio >= MaxScaledScore)
             return baseRatio;
 
-        double lenRatio = (double)Math.Max(len1, len2) / Math.Min(len1, len2);
-        double partialScale = lenRatio > 8 ? .6 : PartialScale;
-
         if (lenRatio >= 1.5)
         {
+            if (prune && 100 * partialScale <= Math.Max(baseRatio, scoreBound))
+                return baseRatio;
             double partial = Fuzz.PartialRatio(input1, input2) * partialScale;
             if (partial >= Math.Max(baseRatio, 100 * UnbaseScale * partialScale))
                 return partial;
             if (TokenSetScorerHelpers.IsRawSingleToken(input1) && TokenSetScorerHelpers.IsRawSingleToken(input2))
+                return Math.Max(baseRatio, partial);
+            if (prune && 100 * UnbaseScale * partialScale <= Math.Max(Math.Max(baseRatio, partial), scoreBound))
                 return Math.Max(baseRatio, partial);
 #if NET6_0_OR_GREATER
             if (SpanTokenSet.TryWeighted(input1.AsSpan(), input2.AsSpan(), baseRatio, partial, partialScale, out double weighted))
@@ -49,6 +77,8 @@ public class WeightedRatioScorer : ScorerBase
         }
 
         if (TokenSetScorerHelpers.IsRawSingleToken(input1) && TokenSetScorerHelpers.IsRawSingleToken(input2))
+            return baseRatio;
+        if (prune && MaxScaledScore <= Math.Max(baseRatio, scoreBound))
             return baseRatio;
 #if NET6_0_OR_GREATER
         if (SpanTokenSet.TryWeighted(input1.AsSpan(), input2.AsSpan(), baseRatio, 0, 1, out double preparedScore))
