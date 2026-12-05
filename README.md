@@ -29,7 +29,7 @@ Use Raffinert.FuzzySharp when you need to:
 - Match strings while ignoring word order, duplicate words, case, punctuation, or abbreviations.
 - Reuse cached scorers for one-to-many comparisons.
 - Run extraction pipelines sequentially or in parallel.
-- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly.
+- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly, plus Jaro, Jaro-Winkler, Hamming, Prefix and Postfix.
 
 ## Contents
 
@@ -431,6 +431,25 @@ int capped = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
 // Edit operations to transform one string into another
 EditOp[] ops = Levenshtein.GetEditOps("kitten", "sitting");
 // [REPLACE(0, 0), REPLACE(4, 4), INSERT(6, 6)]
+```
+
+With a cutoff, long inputs (over 128 characters) only compute the band of the bit-parallel matrix that an alignment within the cutoff can pass through, so a tight cutoff is much faster than computing the full distance.
+
+### Other Distance Metrics
+
+`Jaro`, `JaroWinkler`, `Hamming`, `Prefix` and `Postfix` follow RapidFuzz and have the same `Distance`, `Similarity`, `NormalizedDistance` and `NormalizedSimilarity` methods, with an optional `scoreCutoff`:
+
+```csharp
+double jaro = Jaro.Similarity("MARTHA", "MARHTA");
+// 0.944...
+double jaroWinkler = JaroWinkler.Similarity("MARTHA", "MARHTA");             // prefixWeight: 0.1
+// 0.961...
+int hamming = Hamming.Distance("karolin", "kathrin");
+// 3 (different lengths count the extra elements as mismatches; pad: false throws instead)
+int prefix = Prefix.Similarity("prefix", "prelude");
+// 3
+int postfix = Postfix.Similarity("walking", "talking");
+// 6
 ```
 
 ### Instance Distance Classes

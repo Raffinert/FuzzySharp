@@ -1,0 +1,126 @@
+using System;
+using System.Linq;
+using Xunit;
+using static Raffinert.FuzzySharp.SimilarityRatio.Scorer.ScoreCutoff;
+
+namespace Raffinert.FuzzySharp.Test.FuzzyTests;
+
+public class RapidFuzzMetricsTests
+{
+    [Theory]
+    [InlineData("MARTHA", "MARHTA", 0.944444, 0.961111)]
+    [InlineData("DWAYNE", "DUANE", 0.822222, 0.84)]
+    [InlineData("DIXON", "DICKSONX", 0.766667, 0.813333)]
+    [InlineData("abc", "xyz", 0, 0)]
+    [InlineData("", "", 1, 1)]
+    [InlineData("a", "", 0, 0)]
+    [InlineData("a", "a", 1, 1)]
+    public void Jaro_And_JaroWinkler_KnownValues(string a, string b, double jaro, double jaroWinkler)
+    {
+        Assert.Equal(jaro, Jaro.Similarity(a, b), 5);
+        Assert.Equal(jaroWinkler, JaroWinkler.Similarity(a, b), 5);
+        Assert.Equal(1 - jaro, Jaro.Distance(a, b), 5);
+        Assert.Equal(Jaro.Similarity(a, b), Jaro.Similarity(b, a));
+    }
+
+    // Textbook Jaro: greedy matching inside the window, then half the out-of-order matches.
+    private static double ReferenceJaro(string a, string b)
+    {
+        if (a.Length == 0 && b.Length == 0) return 1;
+        if (a.Length == 0 || b.Length == 0) return 0;
+        int window = Math.Max(0, Math.Max(a.Length, b.Length) / 2 - 1);
+        var aFlags = new bool[a.Length];
+        var bFlags = new bool[b.Length];
+        int matches = 0;
+        for (int i = 0; i < b.Length; i++)
+            for (int j = Math.Max(0, i - window); j <= Math.Min(a.Length - 1, i + window); j++)
+                if (!aFlags[j] && a[j] == b[i]) { aFlags[j] = bFlags[i] = true; matches++; break; }
+        if (matches == 0) return 0;
+        int k = 0, outOfOrder = 0;
+        for (int i = 0; i < b.Length; i++)
+        {
+            if (!bFlags[i]) continue;
+            while (!aFlags[k]) k++;
+            if (a[k] != b[i]) outOfOrder++;
+            k++;
+        }
+        int t = outOfOrder / 2;
+        return (matches / (double)a.Length + matches / (double)b.Length + (matches - (double)t) / matches) / 3.0;
+    }
+
+    private static string RandomString(Random random, int maxLength, int alphabet) =>
+        new(Enumerable.Range(0, random.Next(maxLength + 1))
+            .Select(_ => random.Next(10) == 0 ? (char)(0x400 + random.Next(alphabet)) : (char)('a' + random.Next(alphabet))).ToArray());
+
+    [Fact]
+    public void Jaro_MatchesReference_ForWordAndScanPaths_AndHonoursCutoffs()
+    {
+        var random = new Random(53);
+        for (int i = 0; i < 6000; i++)
+        {
+            int alphabet = new[] { 2, 4, 8, 26 }[random.Next(4)];
+            int max = new[] { 6, 40, 70, 200 }[random.Next(4)];
+            string a = RandomString(random, max, alphabet);
+            string b = random.Next(2) == 0 ? RandomString(random, max, alphabet) : Mutate(random, a);
+            double expected = ReferenceJaro(a, b);
+            double word = Jaro.SimilarityCore(a.AsSpan(), b.AsSpan(), 0);
+            double scan = Jaro.SimilarityCore(a.AsSpan(), b.AsSpan(), 0, forceScan: true);
+            Assert.Equal(expected, word, 12);
+            Assert.Equal(word, scan);
+            Assert.Equal(word, Jaro.Similarity<int>(a.Select(c => (int)c).ToArray(), b.Select(c => (int)c).ToArray()));
+
+            double jw = JaroWinkler.Similarity(a, b);
+            foreach (double c in new[] { NextDown(word), word, NextUp(word), 0.5, 0.9 })
+            {
+                Assert.Equal(word >= c ? word : 0, Jaro.Similarity(a, b, c));
+                Assert.Equal(1 - word <= c ? 1 - word : 1, Jaro.Distance(a, b, c));
+            }
+            foreach (double c in new[] { NextDown(jw), jw, NextUp(jw), 0.75, 0.95 })
+                Assert.Equal(jw >= c ? jw : 0, JaroWinkler.Similarity(a, b, scoreCutoff: c));
+        }
+    }
+
+    private static string Mutate(Random random, string value)
+    {
+        var chars = value.ToList();
+        for (int e = random.Next(4); e > 0 && chars.Count > 1; e--)
+        {
+            int at = random.Next(chars.Count);
+            if (random.Next(2) == 0) { (chars[at], chars[(at + 1) % chars.Count]) = (chars[(at + 1) % chars.Count], chars[at]); }
+            else chars[at] = (char)('a' + random.Next(26));
+        }
+        return new string(chars.ToArray());
+    }
+
+    [Fact]
+    public void JaroWinkler_ValidatesPrefixWeight()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => JaroWinkler.Similarity("a", "b", prefixWeight: 0.3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => JaroWinkler.Similarity("a", "b", prefixWeight: -0.1));
+        Assert.Equal(Jaro.Similarity("MARTHA", "MARHTA"), JaroWinkler.Similarity("MARTHA", "MARHTA", prefixWeight: 0));
+    }
+
+    [Fact]
+    public void Hamming_Prefix_Postfix()
+    {
+        Assert.Equal(3, Hamming.Distance("karolin", "kathrin"));
+        Assert.Equal(4, Hamming.Similarity("karolin", "kathrin"));
+        Assert.Equal(3 / 7.0, Hamming.NormalizedDistance("karolin", "kathrin"));
+        Assert.Equal(1 - 3 / 7.0, Hamming.NormalizedSimilarity("karolin", "kathrin"));
+        Assert.Equal(2, Hamming.Distance("abc", "a"));
+        Assert.Throws<ArgumentException>(() => Hamming.Distance("abc", "a", pad: false));
+        Assert.Equal(0, Hamming.NormalizedDistance("", ""));
+        Assert.Equal(3, Hamming.Distance("karolin", "kathrin", scoreCutoff: 2)); // above the cutoff: cutoff + 1
+        Assert.Equal(3, Hamming.Distance("karolin", "kathrin", scoreCutoff: 3));
+        Assert.Equal(0, Hamming.Similarity("karolin", "kathrin", scoreCutoff: 5));
+
+        Assert.Equal(3, Prefix.Similarity("prefix", "prelude"));
+        Assert.Equal(4, Prefix.Distance("prefix", "prelude"));
+        Assert.Equal(4 / 7.0, Prefix.NormalizedDistance("prefix", "prelude"));
+        Assert.Equal(6, Postfix.Similarity("walking", "talking"));
+        Assert.Equal(1, Postfix.Distance("walking", "talking"));
+        Assert.Equal(1.0, Postfix.NormalizedSimilarity("", ""));
+        Assert.Equal(1, Prefix.NormalizedDistance("abc", "xbc", scoreCutoff: 0.5));
+        Assert.Equal(2, Prefix.Similarity<int>(new[] { 1, 2, 3 }, new[] { 1, 2, 4 }));
+    }
+}

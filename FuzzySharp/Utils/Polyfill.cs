@@ -28,6 +28,17 @@ internal static class Polyfill
 #endif
     }
 
+    /// <summary>Index of the lowest set bit; 64 for zero.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int TrailingZeroCount(ulong value)
+    {
+#if NETCOREAPP3_0_OR_GREATER
+        return System.Numerics.BitOperations.TrailingZeroCount(value);
+#else
+        return PopCount(unchecked((value & (0UL - value)) - 1));
+#endif
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ArrayFill<T>(T[] array, T value, int startIndex, int count)
     {
