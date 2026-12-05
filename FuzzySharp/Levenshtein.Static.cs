@@ -94,7 +94,9 @@ public sealed partial class Levenshtein
 
         // A short char pattern (the shorter input after the swap) keeps its masks
         // on the stack instead of building a pattern vector for one comparison.
+        // A cutoff whose band fits one word goes to the small-band kernel instead.
         if (typeof(T) == typeof(char) && replaceCost == 1 && source.Length <= ShortCharLevenshtein.MaxLength
+            && !UseSmallBand(source.Length, target.Length, maxDistance)
             && ShortCharLevenshtein.TryDistance(source, target, out int shortDistance))
         {
             return shortDistance;
@@ -831,6 +833,106 @@ public sealed partial class Levenshtein
     }
 
     /// <summary>
+    /// True when the diagonal band of <paramref name="maxDistance"/> fits in one
+    /// 64-bit word (2k + 1 &lt;= 64) for a pattern longer than one word, so
+    /// <see cref="SmallBand"/> applies.
+    /// </summary>
+    internal static bool UseSmallBand(int m, int n, int maxDistance) =>
+        m > 64 && maxDistance >= 0 && maxDistance <= 31 && Math.Abs(m - n) <= maxDistance;
+
+    /// <summary>
+    /// Hyyrö's (2003) banded bit-parallel Levenshtein in a single word, as in
+    /// RapidFuzz's hyrroe2003_small_band. Bit 63 of the word follows the
+    /// diagonal cell D[i + 1][i + 1 + k] (pattern position i + k), and the
+    /// word holds the 2k + 1 band cells below it; each step shifts the band
+    /// down the pattern by one, so the match mask of the text element is read
+    /// as a 64-bit window starting at pattern position i + k + 1 - 64. Along
+    /// the diagonal the score grows by 0 or 1. Once the diagonal reaches the last
+    /// pattern position (after m - k steps) the tracked cell moves along the
+    /// last row, one bit lower per step, to D[m][n].
+    ///
+    /// The tracked score can drop by at most one per remaining text element
+    /// on the last row, so once it exceeds 2k + n - m no alignment of cost at
+    /// most k remains and the walk stops. Requires m &gt; k, |m - n| &lt;= k and
+    /// 2k + 1 &lt;= 64; returns k + 1 for distances above k.
+    /// </summary>
+    internal ref struct SmallBand
+    {
+        private readonly int _words;
+        private readonly int _diagonalSteps;
+        private readonly int _breakScore;
+        private readonly int _maxDistance;
+        private ulong _vp;
+        private ulong _vn;
+        private ulong _horizontalMask;
+        private int _startPos;
+        private int _row;
+        private int _distance;
+
+        internal SmallBand(int m, int n, int maxDistance)
+        {
+            _words = (m + 63) >> 6;
+            _maxDistance = maxDistance;
+            _diagonalSteps = m - maxDistance;
+            _breakScore = 2 * maxDistance + n - m;
+            _vp = ulong.MaxValue << (64 - maxDistance - 1);
+            _vn = 0;
+            _horizontalMask = 1UL << 62;
+            _startPos = maxDistance + 1 - 64;
+            _row = 0;
+            _distance = maxDistance;
+        }
+
+        internal int Distance => _distance;
+
+        /// <summary>Advances by one text element with match masks <paramref name="pm"/> (all pattern words); false once the distance exceeds k.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Step(ReadOnlySpan<ulong> pm)
+        {
+            ulong x;
+            int start = _startPos;
+            if (start < 0)
+            {
+                x = pm[0] << -start;
+            }
+            else
+            {
+                int word = start >> 6, shift = start & 63;
+                x = pm[word] >> shift;
+                if (shift != 0 && word + 1 < _words) x |= pm[word + 1] << (64 - shift);
+            }
+
+            ulong vp = _vp, vn = _vn;
+            ulong d0 = (((x & vp) + vp) ^ vp) | x | vn;
+            ulong hp = vn | ~(d0 | vp);
+            ulong hn = d0 & vp;
+
+            if (_row < _diagonalSteps)
+            {
+                _distance += (int)(~d0 >> 63);
+            }
+            else
+            {
+                _distance += (hp & _horizontalMask) != 0 ? 1 : 0;
+                _distance -= (hn & _horizontalMask) != 0 ? 1 : 0;
+                _horizontalMask >>= 1;
+            }
+
+            _vp = hn | ~((d0 >> 1) | hp);
+            _vn = (d0 >> 1) & hp;
+            _startPos = start + 1;
+            _row++;
+
+            if (_distance > _breakScore)
+            {
+                _distance = _maxDistance + 1;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Uniform Levenshtein distance when it is at most <paramref name="maxDistance"/>;
     /// otherwise some value above it. Long patterns run the banded kernel.
     /// </summary>
@@ -839,6 +941,14 @@ public sealed partial class Levenshtein
     {
         if (typeof(T) == typeof(char) && sourceVector is PatternMatchVectorChar chars)
             return chars.LevenshteinDistance(target, maxDistance);
+
+        if (UseSmallBand(sourceVector.Length, target.Length, maxDistance))
+        {
+            var small = new SmallBand(sourceVector.Length, target.Length, maxDistance);
+            for (int i = 0; i < target.Length; i++)
+                if (!small.Step(sourceVector.GetOrZero(target[i]))) break;
+            return small.Distance;
+        }
 
         if (!IsBandNarrower(sourceVector.Length, target.Length, maxDistance))
             return Distance(sourceVector, target);

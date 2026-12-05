@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Utils;
+﻿using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Linq;
 using Xunit;
@@ -36,7 +36,9 @@ public class BandedLevenshteinTests
                 int genericResult = Levenshtein.Distance<int>(generic, text.AsSpan(), k);
                 foreach (int result in new[] { charResult, genericResult })
                 {
-                    Assert.True(result >= full, $"banded {result} < full {full} (max {k}, {a.Length}x{b.Length})");
+                    // The small band stops early and returns k + 1, which may be below the distance.
+                    if (!Levenshtein.UseSmallBand(a.Length, b.Length, k))
+                        Assert.True(result >= full, $"banded {result} < full {full} (max {k}, {a.Length}x{b.Length})");
                     if (full <= k)
                         Assert.Equal(full, result);
                     else
@@ -46,6 +48,58 @@ public class BandedLevenshteinTests
         }
 
         Assert.True(banded > 300, $"only {banded} cases ran the band");
+    }
+
+    private static string Edited(Random random, string value, int edits, int alphabet)
+    {
+        var chars = value.ToList();
+        for (int e = 0; e < edits; e++)
+        {
+            char c = random.Next(8) == 0 ? (char)(0x430 + random.Next(alphabet)) : (char)('a' + random.Next(alphabet));
+            int op = random.Next(3);
+            if (op == 0 || chars.Count == 0) chars.Insert(random.Next(chars.Count + 1), c);
+            else if (op == 1) chars.RemoveAt(random.Next(chars.Count));
+            else chars[random.Next(chars.Count)] = c;
+        }
+        return new string(chars.ToArray());
+    }
+
+    [Fact]
+    public void SmallBand_MatchesFullDistance_InBothPatternRoles()
+    {
+        var random = new Random(97);
+        int smallBand = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            int alphabet = new[] { 2, 4, 26 }[random.Next(3)];
+            int length = 65 + random.Next(new[] { 20, 100, 400 }[random.Next(3)]);
+            string a = new(Enumerable.Range(0, length).Select(_ => (char)('a' + random.Next(alphabet))).ToArray());
+            string b = Edited(random, a, random.Next(40), alphabet);
+            int full = Levenshtein.Distance(a, b);
+
+            foreach (var (p, t) in new[] { (a, b), (b, a) })
+            {
+                using var chars = PatternMatchVector.CreateOneOff(p.AsSpan());
+                var generic = PatternMatchVector.Create<int>(p.Select(c => (int)c).ToArray());
+                int[] text = t.Select(c => (int)c).ToArray();
+                foreach (int k in new[] { 0, 1, full - 1, full, full + 1, 31 }.Where(k => k >= 0 && k <= 31).Distinct())
+                {
+                    if (Levenshtein.UseSmallBand(p.Length, t.Length, k)) smallBand++;
+                    int charResult = Levenshtein.Distance(chars.Vector, t.AsSpan(), k);
+                    int genericResult = Levenshtein.Distance<int>(generic, text.AsSpan(), k);
+                    foreach (int result in new[] { charResult, genericResult })
+                    {
+                        if (full <= k)
+                            Assert.Equal(full, result);
+                        else
+                            Assert.True(result > k, $"{result} <= {k} for full {full} ({p.Length}x{t.Length})");
+                    }
+                    Assert.Equal(full <= k ? full : k + 1, Levenshtein.Distance(a, b, scoreCutoff: k));
+                }
+            }
+        }
+
+        Assert.True(smallBand > 20000, $"only {smallBand} cases ran the small band");
     }
 
     [Fact]

@@ -704,6 +704,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     /// </summary>
     internal int LevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
     {
+        if (Levenshtein.UseSmallBand(Length, text.Length, maxDistance))
+            return SmallBandLevenshteinDistance(text, maxDistance);
         if (!Levenshtein.IsBandNarrower(Length, text.Length, maxDistance))
             return LevenshteinDistance(text);
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
@@ -735,6 +737,26 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             ArrayPool<ulong>.Shared.Return(masks);
             ArrayPool<int>.Shared.Return(scores);
         }
+    }
+
+    private int SmallBandLevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        int zeroOffset = _zeroMaskOffset;
+        var band = new Levenshtein.SmallBand(Length, text.Length, maxDistance);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char key = At(text, i);
+            ulong[] source = data;
+            int offset;
+            if (key <= 255u) offset = key * blocks;
+            else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
+            else offset = zeroOffset;
+            if (!band.Step(new ReadOnlySpan<ulong>(source, offset, blocks))) break;
+        }
+        return band.Distance;
     }
 
     // Reinterprets a char element of a generic span. Every caller tests
