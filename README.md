@@ -218,6 +218,18 @@ Process.ExtractOne("cowboys", new[] { "Atlanta Falcons", "New York Jets", "New Y
 // (string: Dallas Cowboys, score: 57.14285714285714, index: 3)
 ```
 
+### All-Pairs Scoring (`Cdist`)
+
+`Process.Cdist` scores every query against every choice and returns a `double[queries, choices]` matrix, like RapidFuzz's `cdist`. With `DefaultRatioScorer` on .NET 8+, short queries are packed into SIMD lanes and scored together.
+
+```csharp
+string[] queries = { "new york mets", "chicago cubs" };
+string[] choices = { "New York Yankees", "Chicago Cubs", "New York Mets" };
+
+double[,] scores = Process.Cdist(queries, choices, scorer: new DefaultRatioScorer(), maxDegreeOfParallelism: -1);
+// scores[0, 2] == 100: "new york mets" vs "New York Mets" after the default preprocessing
+```
+
 ### Generic Type Extraction
 
 <p align="right"><a href="https://dotnetfiddle.net/YDtl6k">Run .NET fiddle</a></p>

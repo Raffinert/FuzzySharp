@@ -4,6 +4,20 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
+## All-pairs scoring with `Process.Cdist` (7.0.0)
+
+Measured on **2026-12-05**. `Process.Cdist(queries, choices, …)` returns the `[queries, choices]` score matrix. With `DefaultRatioScorer` on .NET 8 or later, queries of up to 16, 32 or 64 characters are packed into the 16-, 32- or 64-bit lanes of a 256-bit vector, and one pass over each choice runs the bit-parallel LCS for up to 16 queries at once. Source: [CdistBenchmarks.cs](CdistBenchmarks.cs).
+
+**Latest** is `Process.Cdist` on one thread. **Before** is the fastest loop the previous build allows: one cached scorer per query, scoring every choice. Both build the same matrix (setup checks the checksum). The workload is 100 queries × 10,000 choices, multi-word names of 5–40 characters, no preprocessing. Same host and settings as the sections below.
+
+| Scorer | Before | Latest | Latest / Before | Allocated (Before → Latest) |
+| --- | ---: | ---: | ---: | ---: |
+| `DefaultRatioScorer` | 59.6 ± 2.7 ms | 7.43 ± 0.09 ms | 0.12 | 68.7 MB → 7.9 MB |
+| `WeightedRatioScorer` | 1,540 ± 61 ms | 1,584 ± 81 ms | 1.03 | 829 MB → 829 MB |
+
+- Ratio is about 8 times faster; the 7.9 MB that remain are mostly the result matrix itself.
+- `WeightedRatio` has no lane kernel: `Cdist` reuses one cached scorer per query, which is what the loop does, so the time is the same. `maxDegreeOfParallelism: -1` spreads either scorer over all cores.
+
 ## Banded LCS and Levenshtein on long strings (7.0.0)
 
 Measured on **2026-12-05**. A cutoff on `Ratio`, `Indel.Distance` or `LongestCommonSubsequence.Similarity` is turned into a minimum LCS length, and a cutoff on the `Levenshtein` distance, similarity or normalized APIs into a maximum distance. For patterns of three or more 64-bit words, each text row then updates only the words inside the Ukkonen band that every qualifying alignment lies in, instead of the whole pattern. Cutoffs on ratios and normalized scores are converted with the same floating-point steps as the result, so no pair crosses the cutoff by rounding. Source: [BandedLcsBenchmarks.cs](BandedLcsBenchmarks.cs).
