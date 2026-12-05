@@ -94,8 +94,8 @@ public class ScoreCutoffTests
         var (queries, choices) = Data(12, 40, 150);
         var scorer = new DefaultRatioScorer();
         var cutoffScorer = (IScoreCutoffScorer)scorer;
-        foreach (var query in queries.Append(""))
-            foreach (var choice in choices.Append(""))
+        foreach (var query in queries.Concat(new[] { "" }))
+            foreach (var choice in choices.Concat(new[] { "" }))
             {
                 double exact = scorer.Score(query, choice);
                 foreach (double bound in Bounds)
