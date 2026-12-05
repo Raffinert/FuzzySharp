@@ -38,7 +38,7 @@ public sealed class JaroWinkler : IDisposable
     /// <param name="value">The value to compare with.</param>
     /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as 1.</param>
     public double DistanceFrom(string value, double? scoreCutoff = null) =>
-        DistanceCutoff.NormalizedDistance(1 - SimilarityWith(value.AsSpan(), 0), scoreCutoff);
+        DistanceCutoff.NormalizedDistance(1 - SimilarityWith(value.AsSpan(), Jaro.SimilarityCutoffFor(scoreCutoff)), scoreCutoff);
 
     private double SimilarityWith(ReadOnlySpan<char> value, double scoreCutoff)
     {
@@ -82,7 +82,7 @@ public sealed class JaroWinkler : IDisposable
     {
         ValidatePrefixWeight(prefixWeight);
         Jaro.ApplyProcessor(ref s1, ref s2, processor);
-        return DistanceCutoff.NormalizedDistance(1 - SimilarityCore(s1, s2, prefixWeight, 0), scoreCutoff);
+        return DistanceCutoff.NormalizedDistance(1 - SimilarityCore(s1, s2, prefixWeight, Jaro.SimilarityCutoffFor(scoreCutoff)), scoreCutoff);
     }
 
     /// <inheritdoc cref="Distance{T}(ReadOnlySpan{T}, ReadOnlySpan{T}, Processor{T}, double, double?)"/>

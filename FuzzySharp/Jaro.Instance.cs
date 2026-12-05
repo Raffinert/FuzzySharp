@@ -35,7 +35,7 @@ public sealed partial class Jaro : IDisposable
     /// <param name="value">The value to compare with.</param>
     /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as 1.</param>
     public double DistanceFrom(string value, double? scoreCutoff = null) =>
-        DistanceCutoff.NormalizedDistance(1 - SimilarityWith(value.AsSpan(), 0, 0), scoreCutoff);
+        DistanceCutoff.NormalizedDistance(1 - SimilarityWith(value.AsSpan(), SimilarityCutoffFor(scoreCutoff), 0), scoreCutoff);
 
     internal string Source => _source;
 

@@ -222,6 +222,59 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void JaroWinkler_FullBoost_AtCutoffOne_IsExactAndFinite()
+    {
+        // Prefix weight 0.25 with 4 common prefix elements gives a boost of 1;
+        // the Jaro estimate for cutoff 1 used to be 0 / 0.
+        Assert.Equal(1.0, Jaro.JaroLimits.EstimateJaroCutoff(1.0, 0.25 * 4) + 0.3, 12);
+        var random = new Random(109);
+        for (int i = 0; i < 2000; i++)
+        {
+            string tail = RandomString(random, 200, new[] { 2, 26 }[random.Next(2)]);
+            string a = "abcd" + tail;
+            string b = "abcd" + (random.Next(2) == 0 ? Mutate(random, tail) : RandomString(random, 200, 26));
+            double jw = JaroWinkler.Similarity(a, b, 0.25);
+            using var cached = new JaroWinkler(a, 0.25);
+            foreach (double c in new[] { 1.0, NextDown(1.0), jw, NextUp(jw) })
+            {
+                Assert.Equal(jw >= c ? jw : 0, JaroWinkler.Similarity(a, b, 0.25, c));
+                Assert.Equal(jw >= c ? jw : 0, cached.SimilarityWith(b, c));
+            }
+        }
+    }
+
+    [Fact]
+    public void JaroDistances_WithCutoff_MatchTheUncutDistance()
+    {
+        var random = new Random(113);
+        var grid = Enumerable.Range(-1, 43).Select(k => k / 40.0).ToArray();
+        for (int i = 0; i < 3000; i++)
+        {
+            int alphabet = new[] { 2, 4, 26 }[random.Next(3)];
+            int max = new[] { 10, 64, 70, 300 }[random.Next(4)];
+            string a = RandomString(random, max, alphabet);
+            string b = random.Next(3) == 0 ? RandomString(random, max, alphabet) : Mutate(random, a);
+            double weight = new[] { 0.1, 0.25 }[random.Next(2)];
+            double d = Jaro.Distance(a, b);
+            double dw = JaroWinkler.Distance(a, b, weight);
+            using var cached = new Jaro(a);
+            using var cachedW = new JaroWinkler(a, weight);
+            foreach (double c in grid.Concat(new[] { NextDown(d), d, NextUp(d) }))
+            {
+                double expected = d <= c ? d : 1;
+                Assert.Equal(expected, Jaro.Distance(a, b, c));
+                Assert.Equal(expected, cached.DistanceFrom(b, c));
+            }
+            foreach (double c in grid.Concat(new[] { NextDown(dw), dw, NextUp(dw) }))
+            {
+                double expected = dw <= c ? dw : 1;
+                Assert.Equal(expected, JaroWinkler.Distance(a, b, weight, c));
+                Assert.Equal(expected, cachedW.DistanceFrom(b, c));
+            }
+        }
+    }
+
+    [Fact]
     public void CachedJaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));

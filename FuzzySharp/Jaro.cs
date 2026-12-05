@@ -39,7 +39,7 @@ public sealed partial class Jaro
         Processor<T> processor = null, double? scoreCutoff = null) where T : IEquatable<T>
     {
         ApplyProcessor(ref s1, ref s2, processor);
-        return DistanceCutoff.NormalizedDistance(1 - SimilarityCore(s1, s2, 0), scoreCutoff);
+        return DistanceCutoff.NormalizedDistance(1 - SimilarityCore(s1, s2, SimilarityCutoffFor(scoreCutoff)), scoreCutoff);
     }
 
     /// <inheritdoc cref="Distance{T}(ReadOnlySpan{T}, ReadOnlySpan{T}, Processor{T}, double?)"/>
@@ -63,6 +63,19 @@ public sealed partial class Jaro
     /// <inheritdoc cref="NormalizedDistance{T}(ReadOnlySpan{T}, ReadOnlySpan{T}, Processor{T}, double?)"/>
     public static double NormalizedDistance(string s1, string s2, double? scoreCutoff = null) =>
         Distance(s1.AsSpan(), s2.AsSpan(), null, scoreCutoff);
+
+    /// <summary>
+    /// A similarity cutoff for a distance cutoff c, so that the distance API
+    /// gets the early exits too. A pair it drops has similarity below
+    /// 1 - c - 1e-12, so its distance 1 - similarity is above c even after
+    /// rounding, and the distance API returns 1 for it either way. For c of 1
+    /// or more every distance passes, so there is no similarity cutoff.
+    /// </summary>
+    internal static double SimilarityCutoffFor(double? distanceCutoff)
+    {
+        if (distanceCutoff is not double c || !(c < 1)) return 0;
+        return Math.Max(0, 1 - c - 1e-12);
+    }
 
     internal static void ApplyProcessor<T>(ref ReadOnlySpan<T> s1, ref ReadOnlySpan<T> s2, Processor<T> processor)
         where T : IEquatable<T>
@@ -270,14 +283,26 @@ public sealed partial class Jaro
         private static int MinCommon(int pLen, int tLen, double scoreCutoff, double winklerBoost)
         {
             int max = Math.Min(pLen, tLen);
-            double jaro = winklerBoost > 0 && scoreCutoff > 0.7
-                ? Math.Max(0.7, (scoreCutoff - winklerBoost) / (1 - winklerBoost))
-                : scoreCutoff;
+            double jaro = EstimateJaroCutoff(scoreCutoff, winklerBoost);
             double estimate = (3 * jaro - 1) * pLen * (double)tLen / (pLen + tLen);
-            int c = estimate <= 1 ? 1 : estimate >= max ? max : (int)estimate;
+            // !(estimate > 1) also catches NaN, which the helper rules out anyway.
+            int c = !(estimate > 1) ? 1 : estimate >= max ? max : (int)estimate;
             while (c > 1 && CommonCharFilter(pLen, tLen, c - 1, scoreCutoff, winklerBoost)) c--;
             while (c <= max && !CommonCharFilter(pLen, tLen, c, scoreCutoff, winklerBoost)) c++;
             return c;
+        }
+
+        /// <summary>
+        /// The Jaro score a Jaro-Winkler cutoff needs, as a starting point for
+        /// the searches (they correct any error). A boost of 1 (prefix weight
+        /// 0.25 and 4 common prefix elements) would divide 0 by 0 at cutoff 1;
+        /// then any Jaro score above 0.7 reaches the cutoff.
+        /// </summary>
+        internal static double EstimateJaroCutoff(double scoreCutoff, double winklerBoost)
+        {
+            if (winklerBoost <= 0 || scoreCutoff <= 0.7) return scoreCutoff;
+            if (winklerBoost >= 1.0) return 0.7;
+            return Math.Max(0.7, (scoreCutoff - winklerBoost) / (1 - winklerBoost));
         }
 
         /// <summary>
@@ -290,11 +315,9 @@ public sealed partial class Jaro
             int common = flagged + _offset;
             // Transpositions are halved and are never more than the matches.
             // (c / pLen + c / tLen + (c - h) / c) / 3 >= J* gives h <= c (c / pLen + c / tLen + 1 - 3 J*).
-            double jaro = _winklerBoost > 0 && _scoreCutoff > 0.7
-                ? Math.Max(0.7, (_scoreCutoff - _winklerBoost) / (1 - _winklerBoost))
-                : _scoreCutoff;
+            double jaro = EstimateJaroCutoff(_scoreCutoff, _winklerBoost);
             double estimate = common * (common / (double)_pLen + common / (double)_tLen + 1 - 3 * jaro);
-            int half = estimate <= 0 ? 0 : estimate >= flagged ? flagged : (int)estimate;
+            int half = !(estimate > 0) ? 0 : estimate >= flagged ? flagged : (int)estimate;
             while (half < flagged && Reaches(Calculate(_pLen, _tLen, common, 2 * (half + 1)), _scoreCutoff, _winklerBoost)) half++;
             while (half >= 0 && !Reaches(Calculate(_pLen, _tLen, common, 2 * half), _scoreCutoff, _winklerBoost)) half--;
             // half = -1: even no transpositions miss the cutoff.
