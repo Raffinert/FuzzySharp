@@ -29,7 +29,7 @@ Use Raffinert.FuzzySharp when you need to:
 - Match strings while ignoring word order, duplicate words, case, punctuation, or abbreviations.
 - Reuse cached scorers for one-to-many comparisons.
 - Run extraction pipelines sequentially or in parallel.
-- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly, plus Jaro, Jaro-Winkler, Hamming, Prefix and Postfix.
+- Access fast Levenshtein, Indel, and Longest Common Subsequence distance APIs directly, plus OSA, Damerau-Levenshtein, Jaro, Jaro-Winkler, Hamming, Prefix and Postfix.
 
 ## Contents
 
@@ -437,9 +437,13 @@ With a cutoff, long inputs (over 128 characters) only compute the band of the bi
 
 ### Other Distance Metrics
 
-`Jaro`, `JaroWinkler`, `Hamming`, `Prefix` and `Postfix` follow RapidFuzz and have the same `Distance`, `Similarity`, `NormalizedDistance` and `NormalizedSimilarity` methods, with an optional `scoreCutoff`:
+`OSA`, `DamerauLevenshtein`, `Jaro`, `JaroWinkler`, `Hamming`, `Prefix` and `Postfix` follow RapidFuzz and have the same `Distance`, `Similarity`, `NormalizedDistance` and `NormalizedSimilarity` methods, with an optional `scoreCutoff`:
 
 ```csharp
+int osa = OSA.Distance("CA", "ABC");
+// 3 (no substring is edited twice)
+int damerau = DamerauLevenshtein.Distance("CA", "ABC");
+// 2
 double jaro = Jaro.Similarity("MARTHA", "MARHTA");
 // 0.944...
 double jaroWinkler = JaroWinkler.Similarity("MARTHA", "MARHTA");             // prefixWeight: 0.1
