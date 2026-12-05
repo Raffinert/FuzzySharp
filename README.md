@@ -574,6 +574,23 @@ Measured on **2026-11-29** with Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
+### Linear-time Jaro
+
+For inputs longer than 64 characters, Jaro and Jaro-Winkler run in O(m + n). Each symbol of the first string has a chain of its positions and a pointer to the first one that is still free. Both edges of the matching window only move forward, so each pointer skips a position once and never moves back. RapidFuzz scans multiword bit masks instead, which costs O(n · ⌈m / 64⌉), so the gap grows with the length. When the first string fits in 64 characters, one 64-bit mask per symbol handles a second string of any length.
+
+The same 20 pairs per length (half a text and a copy with 2% edits, half two unrelated texts) were run through both libraries. Every sum of scores is bit-for-bit equal to RapidFuzz's. Times are mean per pair. Raffinert.FuzzySharp ran under BenchmarkDotNet on .NET 10 with tiered compilation off. RapidFuzz C++ ([194bcb3](https://github.com/rapidfuzz/rapidfuzz-cpp/commit/194bcb3)) was built with g++ 13 `-O3 -march=native` and timed natively as the median of 15 runs. There is no interop on either side. Both ran on the same 4-core Linux x64 cloud VM (Intel Xeon), on **2026-12-05**.
+
+| Length | Metric | RapidFuzz C++ | Raffinert.FuzzySharp | Speedup |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | Jaro | 948 ns | 591 ns | 1.6× |
+| 100 | Jaro-Winkler | 945 ns | 631 ns | 1.5× |
+| 1,000 | Jaro | 17.8 μs | 5.4 μs | 3.3× |
+| 1,000 | Jaro-Winkler | 17.8 μs | 5.1 μs | 3.5× |
+| 10,000 | Jaro | 408 μs | 54 μs | 7.6× |
+| 10,000 | Jaro-Winkler | 409 μs | 51 μs | 8.1× |
+
+The C++ program and the steps to rerun it are in the [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md). This comparison is for single pairs; RapidFuzz's SIMD batch scorer (`process.cdist` over many short strings) was not measured.
+
 ## Migration Notes
 
 ### From original FuzzySharp

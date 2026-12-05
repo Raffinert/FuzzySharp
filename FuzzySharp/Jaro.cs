@@ -113,7 +113,7 @@ public sealed partial class Jaro
         {
             int flagged = forceScan
                 ? FlagScan(p, t, bound, out transpositions)
-                : p.Length <= 64 && t.Length <= 64
+                : p.Length <= 64
                     ? FlagWord(p, t, bound, out transpositions)
                     : FlagIndexed(p, t, bound, out transpositions);
             common += flagged;
@@ -166,7 +166,7 @@ public sealed partial class Jaro
         return Reaches(sim / 3.0, scoreCutoff, winklerBoost);
     }
 
-    // Both inputs up to 64 elements: each element of t takes the first free
+    // Pattern up to 64 elements: each element of t takes the first free
     // equal element of p inside its window (lowest set bit of a mask).
     private static int FlagWord<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, out int transpositions)
         where T : IEquatable<T>
@@ -175,31 +175,42 @@ public sealed partial class Jaro
         return FlagWord(oneOff.Vector, p.Length, t, bound, out transpositions);
     }
 
+    // Only the pattern has to fit one word: a text of any length has at most
+    // 64 matches, so instead of a bit per text position we keep the mask of
+    // each matched text element, in order, and the transposition count needs
+    // no second lookup.
     private static int FlagWord<T>(IPatternMatchVector<T> vector, int pLen, ReadOnlySpan<T> t, int bound,
         out int transpositions) where T : IEquatable<T>
     {
-        ulong pFlag = 0, tFlag = 0;
+        Span<ulong> matchedMasks = stackalloc ulong[64];
+        int flagged = 0;
+        ulong pFlag = 0;
         int last = pLen - 1;
-        for (int i = 0; i < t.Length; i++)
+        ulong free = last == 63 ? ulong.MaxValue : (1UL << pLen) - 1;
+        // Text positions past last + bound have an empty window.
+        int end = Math.Min(t.Length, last + bound + 1);
+        for (int i = 0; i < end; i++)
         {
             int lo = Math.Max(0, i - bound);
             int hi = Math.Min(last, i + bound);
-            if (lo > hi) continue;
-            ulong window = (hi == 63 ? ulong.MaxValue : (1UL << (hi + 1)) - 1) & ~((1UL << lo) - 1);
-            ulong candidates = vector.GetOrZero(t[i])[0] & window & ~pFlag;
+            ulong low = ~((1UL << lo) - 1);
+            // No free pattern position at or right of the window start: nothing more can match.
+            if ((free & low) == 0) break;
+            ulong window = (hi == 63 ? ulong.MaxValue : (1UL << (hi + 1)) - 1) & low;
+            ulong mask = vector.GetOrZero(t[i])[0];
+            ulong candidates = mask & window & free;
+            if (candidates == 0) continue;
             ulong lowest = candidates & (0UL - candidates);
+            free ^= lowest;
             pFlag |= lowest;
-            if (lowest != 0) tFlag |= 1UL << i;
+            matchedMasks[flagged++] = mask;
         }
 
-        int flagged = Polyfill.PopCount(pFlag);
         transpositions = 0;
-        while (tFlag != 0)
+        for (int k = 0; k < flagged; k++)
         {
             ulong patternBit = pFlag & (0UL - pFlag);
-            if ((vector.GetOrZero(t[Polyfill.TrailingZeroCount(tFlag)])[0] & patternBit) == 0)
-                transpositions++;
-            tFlag &= tFlag - 1;
+            if ((matchedMasks[k] & patternBit) == 0) transpositions++;
             pFlag ^= patternBit;
         }
         return flagged;

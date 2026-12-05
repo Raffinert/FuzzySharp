@@ -45,6 +45,25 @@ Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565
 
 Building the index is O(m) and cheap next to the matching, which reads every choice anyway, so caching saves 7–26%. Most of a pair's time is the matching loop over the choice.
 
+**Single-word Jaro for a text of any length** ([ShortJaroBenchmarks.cs](ShortJaroBenchmarks.cs)). The 64-bit mask kernel only needs the query to fit in one word. A text of any length has at most 64 matches, so the kernel keeps the mask of each matched text element instead of a bit per text position. The transposition count then needs no second lookup, and matching stops once no free query position is left at or right of the window start. A cached query of up to 64 chars no longer builds a position index. The query has 10 to 64 chars; the text is as long ("same") or ten times longer ("x10"); half the texts start with an edited copy of the query. Before = [7711eb1](https://github.com/Raffinert/FuzzySharp/commit/7711eb1); times are per pair.
+
+| Query | Text | Mode | Before | Latest | Latest / Before |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 10 | same | Static | 128 ns | 126 ns | 0.99 |
+| 10 | same | Cached | 90 ns | 80 ns | 0.89 |
+| 10 | x10 | Static | 388 ns | 336 ns | 0.87 |
+| 10 | x10 | Cached | 366 ns | 275 ns | 0.75 |
+| 40 | same | Static | 458 ns | 383 ns | 0.84 |
+| 40 | same | Cached | 414 ns | 326 ns | 0.79 |
+| 40 | x10 | Static | 1,055 ns | 849 ns | 0.81 |
+| 40 | x10 | Cached | 1,776 ns | 797 ns | 0.45 |
+| 64 | same | Static | 673 ns | 589 ns | 0.88 |
+| 64 | same | Cached | 639 ns | 505 ns | 0.79 |
+| 64 | x10 | Static | 1,466 ns | 1,111 ns | 0.76 |
+| 64 | x10 | Cached | 1,934 ns | 963 ns | 0.50 |
+
+**Jaro against RapidFuzz C++** ([RapidFuzzComparison/jaro_bench.cpp](RapidFuzzComparison/jaro_bench.cpp)). The table is in the main README under Performance. To rerun: `dotnet run -c Release --project FuzzySharp.Benchmarks -- --dump-jaro-pairs <dir>` writes the JaroBenchmarks pairs and prints FuzzySharp's sums. Then clone [rapidfuzz-cpp](https://github.com/rapidfuzz/rapidfuzz-cpp), build with `g++ -O3 -march=native -std=c++17 -I rapidfuzz-cpp FuzzySharp.Benchmarks/RapidFuzzComparison/jaro_bench.cpp -o jaro_bench` and run `./jaro_bench <dir>`. It prints RapidFuzz's sums, which must equal FuzzySharp's, and the median time per pair over 15 runs. Compare it with the `Latest` rows of `--filter "*.JaroBenchmarks*"`.
+
 **Hamming** ([HammingBenchmarks.cs](HammingBenchmarks.cs)). Chars are compared 32, 16 or 8 at a time (Vector512, Vector256, Vector128: `Equals`, `ExtractMostSignificantBits`, `PopCount`), and with a cutoff the count stops as soon as it is exceeded. Equal-length texts with about 10% differing positions; the cutoff is 1% of the length.
 
 | Length | Cutoff | Before | Latest | Latest / Before |

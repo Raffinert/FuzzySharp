@@ -1,4 +1,4 @@
-#if FUZZYSHARP_PERFORMANCE_BASELINE
+﻿#if FUZZYSHARP_PERFORMANCE_BASELINE
 extern alias baseline;
 using Baseline = baseline::Raffinert.FuzzySharp;
 #endif
@@ -42,6 +42,29 @@ public class JaroBenchmarks
         if (Latest() != Before())
             throw new InvalidOperationException($"{Metric}: results differ from Before.");
 #endif
+    }
+
+    /// <summary>
+    /// Writes the pairs of each length to dir/jaro_pairs_{length}.txt (two lines
+    /// per pair) with the FuzzySharp sums, for RapidFuzzComparison/jaro_bench.cpp.
+    /// </summary>
+    public static void DumpPairs(string dir)
+    {
+        foreach (int length in new[] { 100, 1000, 10000 })
+        {
+            var benchmark = new JaroBenchmarks { Length = length, Metric = "Jaro" };
+            benchmark.Setup();
+            using var writer = new StreamWriter(Path.Combine(dir, $"jaro_pairs_{length}.txt"));
+            double jaro = 0, jaroWinkler = 0;
+            for (int i = 0; i < Pairs; i++)
+            {
+                writer.WriteLine(benchmark._left[i]);
+                writer.WriteLine(benchmark._right[i]);
+                jaro += Jaro.Similarity(benchmark._left[i], benchmark._right[i]);
+                jaroWinkler += JaroWinkler.Similarity(benchmark._left[i], benchmark._right[i]);
+            }
+            Console.WriteLine($"{length} jaroSum={jaro:R} jwSum={jaroWinkler:R}");
+        }
     }
 
     private static string Text(Random random, int length) =>

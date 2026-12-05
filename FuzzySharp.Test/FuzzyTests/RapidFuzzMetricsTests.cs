@@ -116,6 +116,24 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void Jaro_ShortPatternLongText_UsesOneWord_AndMatchesReference()
+    {
+        var random = new Random(67);
+        for (int i = 0; i < 3000; i++)
+        {
+            int alphabet = new[] { 2, 4, 26 }[random.Next(3)];
+            string a = RandomString(random, 64, alphabet);
+            string b = RandomString(random, 400, alphabet);
+            if (random.Next(2) == 0) b = a + b;
+            double expected = ReferenceJaro(a, b);
+            Assert.Equal(expected, Jaro.Similarity(a, b), 12);
+            Assert.Equal(Jaro.SimilarityCore(a.AsSpan(), b.AsSpan(), 0, forceScan: true), Jaro.Similarity(a, b));
+            using var cached = new Jaro(a);
+            Assert.Equal(Jaro.Similarity(a, b), cached.SimilarityWith(b));
+        }
+    }
+
+    [Fact]
     public void CachedJaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));

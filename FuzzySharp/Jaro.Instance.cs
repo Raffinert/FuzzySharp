@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Utils;
+﻿using Raffinert.FuzzySharp.Utils;
 using System;
 
 namespace Raffinert.FuzzySharp;
@@ -20,8 +20,9 @@ public sealed partial class Jaro : IDisposable
     public Jaro(string source)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        // A source up to 64 chars is matched with its masks alone, whatever the value's length.
         if (source.Length <= 64) _vector = PatternMatchVector.Create(source.AsSpan());
-        _index = JaroPositionIndex<char>.Create(source.AsSpan(), reusable: true);
+        else _index = JaroPositionIndex<char>.Create(source.AsSpan(), reusable: true);
     }
 
     /// <summary>Jaro similarity of the source and <paramref name="value"/>.</summary>
@@ -57,7 +58,7 @@ public sealed partial class Jaro : IDisposable
         if (tLen > pLen + bound) t = t.Slice(0, pLen + bound);
 
         int transpositions;
-        int common = _vector != null && t.Length <= 64
+        int common = _vector != null
             ? FlagWord(_vector, pLen, t, bound, out transpositions)
             : _index.Match(p, t, bound, out transpositions);
         if (!CommonCharFilter(pLen, tLen, common, scoreCutoff, winklerBoost)) return 0;
