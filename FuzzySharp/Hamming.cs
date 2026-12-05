@@ -1,5 +1,11 @@
 ﻿using Raffinert.FuzzySharp.Utils;
 using System;
+#if NET8_0_OR_GREATER
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace Raffinert.FuzzySharp;
 
@@ -19,7 +25,18 @@ public static class Hamming
         Processor<T> processor = null, bool pad = true, int? scoreCutoff = null) where T : IEquatable<T>
     {
         ApplyProcessor(ref s1, ref s2, processor);
-        return DistanceCutoff.Distance(DistanceImpl(s1, s2, pad), scoreCutoff);
+        if (scoreCutoff is not int cutoff)
+            return DistanceImpl(s1, s2, pad);
+
+        // The length difference counts first; the comparison stops once the
+        // mismatches pass what the cutoff still allows.
+        CheckLengths(s1, s2, pad);
+        int lengthDifference = Math.Abs(s1.Length - s2.Length);
+        if (lengthDifference > cutoff)
+            return cutoff + 1;
+        int length = Math.Min(s1.Length, s2.Length);
+        int distance = lengthDifference + Mismatches(s1.Slice(0, length), s2.Slice(0, length), cutoff - lengthDifference);
+        return DistanceCutoff.Distance(distance, scoreCutoff);
     }
 
     /// <inheritdoc cref="Distance{T}(ReadOnlySpan{T}, ReadOnlySpan{T}, Processor{T}, bool, int?)"/>
@@ -97,16 +114,76 @@ public static class Hamming
         return maximum == 0 ? 0 : DistanceImpl(s1, s2, pad) / (double)maximum;
     }
 
-    private static int SimilarityImpl<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2, bool pad) where T : IEquatable<T>
+    private static void CheckLengths<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2, bool pad)
     {
         if (!pad && s1.Length != s2.Length)
             throw new ArgumentException("Sequences must have the same length when pad is false.");
+    }
 
+    private static int SimilarityImpl<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2, bool pad) where T : IEquatable<T>
+    {
+        CheckLengths(s1, s2, pad);
         int length = Math.Min(s1.Length, s2.Length);
-        int equal = 0;
-        for (int i = 0; i < length; i++)
-            if (s1[i].Equals(s2[i]))
-                equal++;
-        return equal;
+        return length - Mismatches(s1.Slice(0, length), s2.Slice(0, length), int.MaxValue);
+    }
+
+    /// <summary>
+    /// Number of differing positions of two equally long spans. Once it is
+    /// above <paramref name="limit"/> the count may stop early, at any value
+    /// above the limit. Chars are compared 32, 16 or 8 at a time on .NET 8+.
+    /// </summary>
+    internal static int Mismatches<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2, int limit) where T : IEquatable<T>
+    {
+        int i = 0, mismatches = 0;
+#if NET8_0_OR_GREATER
+        if (typeof(T) == typeof(char))
+        {
+            var a = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<T, ushort>(ref MemoryMarshal.GetReference(s1)), s1.Length);
+            var b = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<T, ushort>(ref MemoryMarshal.GetReference(s2)), s2.Length);
+            ref ushort ra = ref MemoryMarshal.GetReference(a);
+            ref ushort rb = ref MemoryMarshal.GetReference(b);
+            int length = a.Length;
+            if (Vector512.IsHardwareAccelerated)
+            {
+                for (; i + 32 <= length; i += 32)
+                {
+                    ulong equal = Vector512.Equals(Vector512.LoadUnsafe(ref ra, (nuint)i), Vector512.LoadUnsafe(ref rb, (nuint)i))
+                        .ExtractMostSignificantBits();
+                    mismatches += 32 - BitOperations.PopCount(equal);
+                    if (mismatches > limit) return mismatches;
+                }
+            }
+            if (Vector256.IsHardwareAccelerated)
+            {
+                for (; i + 16 <= length; i += 16)
+                {
+                    uint equal = Vector256.Equals(Vector256.LoadUnsafe(ref ra, (nuint)i), Vector256.LoadUnsafe(ref rb, (nuint)i))
+                        .ExtractMostSignificantBits();
+                    mismatches += 16 - BitOperations.PopCount(equal);
+                    if (mismatches > limit) return mismatches;
+                }
+            }
+            if (Vector128.IsHardwareAccelerated)
+            {
+                for (; i + 8 <= length; i += 8)
+                {
+                    uint equal = Vector128.Equals(Vector128.LoadUnsafe(ref ra, (nuint)i), Vector128.LoadUnsafe(ref rb, (nuint)i))
+                        .ExtractMostSignificantBits();
+                    mismatches += 8 - BitOperations.PopCount(equal);
+                    if (mismatches > limit) return mismatches;
+                }
+            }
+            for (; i < length; i++)
+                if (Unsafe.Add(ref ra, i) != Unsafe.Add(ref rb, i))
+                    mismatches++;
+            return mismatches;
+        }
+#endif
+        for (; i < s1.Length; i++)
+        {
+            if (!s1[i].Equals(s2[i]) && ++mismatches > limit)
+                return mismatches;
+        }
+        return mismatches;
     }
 }

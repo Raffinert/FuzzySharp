@@ -59,7 +59,7 @@ public class RapidFuzzMetricsTests
         for (int i = 0; i < 6000; i++)
         {
             int alphabet = new[] { 2, 4, 8, 26 }[random.Next(4)];
-            int max = new[] { 6, 40, 70, 200 }[random.Next(4)];
+            int max = new[] { 6, 40, 70, 200, 1500 }[random.Next(5)];
             string a = RandomString(random, max, alphabet);
             string b = random.Next(2) == 0 ? RandomString(random, max, alphabet) : Mutate(random, a);
             double expected = ReferenceJaro(a, b);
@@ -148,4 +148,32 @@ public class RapidFuzzMetricsTests
         Assert.Equal(1, Prefix.NormalizedDistance("abc", "xbc", scoreCutoff: 0.5));
         Assert.Equal(2, Prefix.Similarity<int>(new[] { 1, 2, 3 }, new[] { 1, 2, 4 }));
     }
+
+    [Fact]
+    public void Hamming_VectorPaths_MatchNaiveCount()
+    {
+        var random = new Random(83);
+        for (int n = 0; n < 4000; n++)
+        {
+            int len1 = random.Next(0, 140), len2 = random.Next(3) == 0 ? random.Next(0, 140) : len1;
+            int alphabet = new[] { 2, 3, 26 }[random.Next(3)];
+            string a = RandomString(random, len1, alphabet, exact: true);
+            string b = random.Next(2) == 0 && len1 == len2 ? Mutate(random, a) : RandomString(random, len2, alphabet, exact: true);
+            int naive = Math.Abs(a.Length - b.Length);
+            for (int i = 0; i < Math.Min(a.Length, b.Length); i++) if (a[i] != b[i]) naive++;
+
+            Assert.Equal(naive, Hamming.Distance(a, b));
+            Assert.Equal(naive, Hamming.Distance<int>(a.Select(c => (int)c).ToArray(), b.Select(c => (int)c).ToArray()));
+            Assert.Equal(Math.Max(a.Length, b.Length) - naive, Hamming.Similarity(a, b));
+            foreach (int k in new[] { 0, naive - 1, naive, naive + 1, 1000 })
+            {
+                if (k < 0) continue;
+                Assert.Equal(naive <= k ? naive : k + 1, Hamming.Distance(a, b, scoreCutoff: k));
+            }
+        }
+    }
+
+    private static string RandomString(Random random, int length, int alphabet, bool exact) =>
+        new(Enumerable.Range(0, length)
+            .Select(_ => random.Next(12) == 0 ? (char)(0x400 + random.Next(alphabet)) : (char)('a' + random.Next(alphabet))).ToArray());
 }

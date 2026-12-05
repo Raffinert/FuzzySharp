@@ -4,6 +4,34 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
+## Jaro, Jaro-Winkler and Hamming (7.0.0)
+
+Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565](https://github.com/Raffinert/FuzzySharp/commit/eccb565), built under a renamed assembly; **Latest** is this branch. Setup throws unless both return the same sums. Times are mean per pair, same host and settings as the sections below. Plan for the next steps: [docs/performance-plan.md](../docs/performance-plan.md).
+
+**Jaro and Jaro-Winkler** ([JaroBenchmarks.cs](JaroBenchmarks.cs)). Inputs over 64 elements used to look for each match by scanning the window, O(m · window). They now index the positions of each symbol (`next[]` chains and a pointer per symbol): both window edges only move forward, so each pointer skips positions left of the window once and the matching is O(m + n). Up to 64 elements the 64-bit mask kernel is unchanged. Pairs: half a text and a copy with 2% character edits, half two unrelated texts.
+
+| Length | Metric | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | Jaro | 6.05 μs | 0.67 μs | 0.11 |
+| 100 | Jaro-Winkler | 6.00 μs | 0.71 μs | 0.12 |
+| 1,000 | Jaro | 308 μs | 5.6 μs | 0.018 |
+| 1,000 | Jaro-Winkler | 303 μs | 5.6 μs | 0.018 |
+| 10,000 | Jaro | 18.3 ms | 0.064 ms | 0.0035 |
+| 10,000 | Jaro-Winkler | 17.5 ms | 0.063 ms | 0.0036 |
+
+**Hamming** ([HammingBenchmarks.cs](HammingBenchmarks.cs)). Chars are compared 32, 16 or 8 at a time (Vector512, Vector256, Vector128: `Equals`, `ExtractMostSignificantBits`, `PopCount`), and with a cutoff the count stops as soon as it is exceeded. Equal-length texts with about 10% differing positions; the cutoff is 1% of the length.
+
+| Length | Cutoff | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 16 | none | 9.0 ns | 5.8 ns | 0.64 |
+| 16 | 1% | 13.1 ns | 5.2 ns | 0.40 |
+| 100 | none | 44.8 ns | 9.7 ns | 0.22 |
+| 100 | 1% | 68.5 ns | 5.0 ns | 0.07 |
+| 1,000 | none | 767 ns | 51 ns | 0.07 |
+| 1,000 | 1% | 856 ns | 10 ns | 0.012 |
+| 10,000 | none | 11.6 μs | 0.45 μs | 0.04 |
+| 10,000 | 1% | 11.8 μs | 0.07 μs | 0.006 |
+
 ## All-pairs scoring with `Process.Cdist` (7.0.0)
 
 Measured on **2026-12-05**. `Process.Cdist(queries, choices, …)` returns the `[queries, choices]` score matrix. With `DefaultRatioScorer` on .NET 8 or later, queries of up to 16, 32 or 64 characters are packed into the 16-, 32- or 64-bit lanes of a 256-bit vector, and one pass over each choice runs the bit-parallel LCS for up to 16 queries at once. Source: [CdistBenchmarks.cs](CdistBenchmarks.cs).
