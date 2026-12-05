@@ -1,4 +1,4 @@
-[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
+﻿[![Stand With Ukraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://stand-with-ukraine.pp.ua)
 
 ## Terms of use<sup>[?](https://github.com/Tyrrrz/.github/blob/master/docs/why-so-political.md)</sup>
 
@@ -226,8 +226,9 @@ Process.ExtractOne("cowboys", new[] { "Atlanta Falcons", "New York Jets", "New Y
 string[] queries = { "new york mets", "chicago cubs" };
 string[] choices = { "New York Yankees", "Chicago Cubs", "New York Mets" };
 
-double[,] scores = Process.Cdist(queries, choices, scorer: new DefaultRatioScorer(), maxDegreeOfParallelism: -1);
-// scores[0, 2] == 100: "new york mets" vs "New York Mets" after the default preprocessing
+// Defaults as in RapidFuzz: simple ratio, no preprocessing.
+double[,] scores = Process.Cdist(queries, choices, processor: StringPreprocessor.Full, maxDegreeOfParallelism: -1);
+// scores[0, 2] == 100: "new york mets" vs "New York Mets" after full preprocessing
 ```
 
 ### Generic Type Extraction

@@ -58,16 +58,17 @@ public class CdistTests
     }
 
     [Fact]
-    public void Defaults_MatchTheOtherProcessMethods()
+    public void Defaults_AreRatioWithoutPreprocessing_AsInRapidFuzz()
     {
         var (q, c) = Data(67, 6, 40);
+        q[0] = "New York Mets";
+        c[0] = "new york mets";
         var matrix = Process.Cdist(q, c);
         for (int i = 0; i < q.Length; i++)
-        {
-            var all = Process.ExtractAll(q[i], c).ToList();
             for (int j = 0; j < c.Length; j++)
-                Assert.Equal(all[j].Score, matrix[i, j]);
-        }
+                Assert.Equal(Fuzz.Ratio(q[i], c[j]), matrix[i, j]);
+        Assert.True(matrix[0, 0] < 100);
+        Assert.Equal(100, Process.Cdist(q, c, StringPreprocessor.Full)[0, 0]);
     }
 
     [Fact]

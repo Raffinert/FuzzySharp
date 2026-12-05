@@ -5,6 +5,7 @@ using Raffinert.FuzzySharp.PreProcess;
 using Raffinert.FuzzySharp.SimilarityRatio;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 
 namespace Raffinert.FuzzySharp;
 
@@ -34,8 +35,8 @@ public static class Process
     /// </summary>
     /// <param name="queries">Queries; one result row each.</param>
     /// <param name="choices">Choices; one result column each.</param>
-    /// <param name="processor">Preprocessor for queries and choices. Default: the same as the other <see cref="Process"/> methods.</param>
-    /// <param name="scorer">Scorer. Default: weighted ratio, as in the other <see cref="Process"/> methods.</param>
+    /// <param name="processor">Preprocessor for queries and choices. Default: none, as in RapidFuzz.</param>
+    /// <param name="scorer">Scorer. Default: simple ratio (<c>DefaultRatioScorer</c>), as in RapidFuzz.</param>
     /// <param name="cutoff">Minimum score; lower scores are returned as 0.</param>
     /// <param name="maxDegreeOfParallelism">1 (default) runs on the calling thread; -1 uses all cores; a positive number limits the workers.</param>
     /// <param name="cancellationToken">Cancels the computation.</param>
@@ -48,8 +49,8 @@ public static class Process
         int maxDegreeOfParallelism = 1,
         System.Threading.CancellationToken cancellationToken = default)
     {
-        processor ??= DefaultStringProcessor;
-        scorer ??= DefaultScorer;
+        processor ??= StringPreprocessor.None;
+        scorer ??= ScorerCache.Get<DefaultRatioScorer>();
         return CdistExecutor.Run(queries, choices, processor, scorer, cutoff, maxDegreeOfParallelism, cancellationToken);
     }
 
