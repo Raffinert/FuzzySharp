@@ -10,7 +10,7 @@ namespace Raffinert.FuzzySharp;
 /// matching characters in each sequence and the share of matches in order.
 /// The distance is 1 - similarity, and both are already normalized to [0, 1].
 /// </summary>
-public static class Jaro
+public sealed partial class Jaro
 {
     /// <summary>Jaro similarity in [0, 1]; 1 for two empty sequences.</summary>
     /// <typeparam name="T">Element type, must implement IEquatable&lt;T&gt;.</typeparam>
@@ -172,9 +172,14 @@ public static class Jaro
         where T : IEquatable<T>
     {
         using var oneOff = PatternMatchVector.CreateOneOff(p);
-        var vector = oneOff.Vector;
+        return FlagWord(oneOff.Vector, p.Length, t, bound, out transpositions);
+    }
+
+    private static int FlagWord<T>(IPatternMatchVector<T> vector, int pLen, ReadOnlySpan<T> t, int bound,
+        out int transpositions) where T : IEquatable<T>
+    {
         ulong pFlag = 0, tFlag = 0;
-        int last = p.Length - 1;
+        int last = pLen - 1;
         for (int i = 0; i < t.Length; i++)
         {
             int lo = Math.Max(0, i - bound);
@@ -200,128 +205,12 @@ public static class Jaro
         return flagged;
     }
 
-    // Longer inputs: the same greedy matching in O(len(p) + len(t)). Each
-    // symbol's positions in p form a chain (next[]); head[] points at the
-    // first position of the symbol that is still free. Element t[i] takes the
-    // first free equal element of p in [i - bound, i + bound]. Both edges only
-    // grow with i, and positions are taken in increasing order, so the chain
-    // pointer skips positions left of the window once and never moves back.
+    // Longer inputs: the same greedy matching in O(len(p) + len(t)) through a position index.
     private static int FlagIndexed<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, out int transpositions)
         where T : IEquatable<T>
     {
-        int pLen = p.Length, tLen = t.Length;
-        int[] rented = ArrayPool<int>.Shared.Rent(pLen + tLen);
-        bool[] flagsRented = ArrayPool<bool>.Shared.Rent(pLen + tLen);
-        try
-        {
-            Span<int> next = rented.AsSpan(0, pLen);
-            Span<int> symbolOfT = rented.AsSpan(pLen, tLen);
-            Span<bool> pFlags = flagsRented.AsSpan(0, pLen);
-            Span<bool> tFlags = flagsRented.AsSpan(pLen, tLen);
-            pFlags.Clear();
-            tFlags.Clear();
-
-            // Dense symbol ids: Latin-1 chars index directly, other symbols get
-            // ids from a dictionary. head[id] is the chain pointer, -1 when empty.
-            var symbols = new SymbolIds<T>();
-            int[] idsOfP = ArrayPool<int>.Shared.Rent(pLen);
-            try
-            {
-                for (int j = 0; j < pLen; j++) idsOfP[j] = symbols.GetOrAdd(p[j]);
-                for (int i = 0; i < tLen; i++) symbolOfT[i] = symbols.Find(t[i]);
-
-                int[] headRented = ArrayPool<int>.Shared.Rent(symbols.Count);
-                try
-                {
-                    Span<int> head = headRented.AsSpan(0, symbols.Count);
-                    head.Fill(-1);
-                    for (int j = pLen - 1; j >= 0; j--)
-                    {
-                        int id = idsOfP[j];
-                        next[j] = head[id];
-                        head[id] = j;
-                    }
-
-                    int flagged = 0;
-                    for (int i = 0; i < tLen; i++)
-                    {
-                        int id = symbolOfT[i];
-                        if (id < 0) continue;
-                        int position = head[id];
-                        int lo = i - bound;
-                        while (position >= 0 && position < lo) position = next[position];
-                        if (position >= 0 && position <= i + bound)
-                        {
-                            pFlags[position] = true;
-                            tFlags[i] = true;
-                            flagged++;
-                            position = next[position];
-                        }
-                        head[id] = position;
-                    }
-
-                    transpositions = 0;
-                    int k = 0;
-                    for (int i = 0; i < tLen; i++)
-                    {
-                        if (!tFlags[i]) continue;
-                        while (!pFlags[k]) k++;
-                        if (!t[i].Equals(p[k])) transpositions++;
-                        k++;
-                    }
-                    return flagged;
-                }
-                finally
-                {
-                    ArrayPool<int>.Shared.Return(headRented);
-                }
-            }
-            finally
-            {
-                ArrayPool<int>.Shared.Return(idsOfP);
-            }
-        }
-        finally
-        {
-            ArrayPool<int>.Shared.Return(rented);
-            ArrayPool<bool>.Shared.Return(flagsRented);
-        }
-    }
-
-    // Symbol ids for the position index: chars up to 255 map to themselves,
-    // everything else to 256, 257, ... through a dictionary created on demand.
-    private struct SymbolIds<T> where T : IEquatable<T>
-    {
-        private System.Collections.Generic.Dictionary<T, int> _other;
-        private int _otherCount;
-
-        public int Count => 256 + _otherCount;
-
-        public int GetOrAdd(T value)
-        {
-            if (typeof(T) == typeof(char))
-            {
-                char ch = (char)(object)value;
-                if (ch <= 255) return ch;
-            }
-            _other ??= new System.Collections.Generic.Dictionary<T, int>();
-            if (!_other.TryGetValue(value, out int id))
-            {
-                id = 256 + _otherCount++;
-                _other.Add(value, id);
-            }
-            return id;
-        }
-
-        public int Find(T value)
-        {
-            if (typeof(T) == typeof(char))
-            {
-                char ch = (char)(object)value;
-                if (ch <= 255) return ch;
-            }
-            return _other != null && _other.TryGetValue(value, out int id) ? id : -1;
-        }
+        using var index = JaroPositionIndex<T>.Create(p, reusable: false);
+        return index.Match(p, t, bound, out transpositions);
     }
 
     // Reference greedy matching with flag arrays, O(len(t) * window); tests compare against it.

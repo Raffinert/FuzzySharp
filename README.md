@@ -471,9 +471,9 @@ int postfix = Postfix.Similarity("walking", "talking");
 
 ### Instance Distance Classes
 
-The `Levenshtein`, `Indel`, and `LongestCommonSubsequence` classes also offer an **instance API** for one-to-many comparisons. The constructor pre-computes a bit-parallel pattern match vector from the source string, which is then reused across all subsequent calls. This avoids rebuilding the internal data structure on every comparison, giving a significant speedup when comparing one source against many targets.
+The `Levenshtein`, `Indel`, `LongestCommonSubsequence`, `Jaro` and `JaroWinkler` classes also offer an **instance API** for one-to-many comparisons. The constructor pre-computes a bit-parallel pattern match vector from the source string, which is then reused across all subsequent calls. This avoids rebuilding the internal data structure on every comparison, giving a significant speedup when comparing one source against many targets.
 
-All three implement `IDisposable` -- use `using` to return pooled arrays.
+All of them implement `IDisposable` -- use `using` to return pooled arrays.
 
 #### Levenshtein Instance
 
@@ -525,6 +525,20 @@ using var lcs = new LongestCommonSubsequence("chicago cubs");
 
 int distance = lcs.DistanceFrom("chicago white sox");
 // 8
+```
+
+#### Jaro and JaroWinkler Instances
+
+`Jaro` and `JaroWinkler` index the source once: 64-bit masks when it has up to 64 characters, a position index otherwise. `SimilarityWith` and `DistanceFrom` return exactly what the static methods return with the source as the first argument, and accept a `scoreCutoff`. Instances are safe to share between threads.
+
+```csharp
+using var jaro = new Jaro("MARTHA");
+double similarity = jaro.SimilarityWith("MARHTA");
+// 0.944...
+
+using var jaroWinkler = new JaroWinkler("MARTHA", prefixWeight: 0.1);
+double score = jaroWinkler.SimilarityWith("MARHTA", scoreCutoff: 0.9);
+// 0.961...
 ```
 
 ## String Preprocessors

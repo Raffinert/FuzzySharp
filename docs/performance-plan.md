@@ -1,4 +1,4 @@
-# Performance plan after 7.0
+﻿# Performance plan after 7.0
 
 Recorded on 2026-12-05 from a comparison of the 7.0 algorithms with the RapidFuzz C++ sources. Items are ordered by priority; each lands with a before/after BenchmarkDotNet table in [the benchmarks README](../FuzzySharp.Benchmarks/README.md) and differential tests against a reference implementation.
 
@@ -13,4 +13,4 @@ Recorded on 2026-12-05 from a comparison of the 7.0 algorithms with the RapidFuz
 | 7 | `char` Damerau-Levenshtein | Dense Latin-1 symbol table, `stackalloc` for short inputs and `ArrayPool` for long ones instead of a dictionary and three arrays per call. | Medium | Planned |
 | 8 | Banded OSA | Ukkonen band for OSA with a cutoff, as for Levenshtein. | High | Planned |
 
-Further ideas: a cached Jaro / Jaro-Winkler scorer for one-to-many search (the position index of the query is built once), a cached OSA scorer, SIMD batches for OSA and Jaro, and a BenchmarkDotNet comparison with RapidFuzz C++ through batched native interop.
+Done in 7.0 as well: cached `Jaro` / `JaroWinkler` instances for one-to-many search (masks or the position index of the query are built once). Further ideas: a cached OSA scorer, SIMD batches for OSA and Jaro, and a BenchmarkDotNet comparison with RapidFuzz C++ through batched native interop.

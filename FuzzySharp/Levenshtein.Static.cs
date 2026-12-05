@@ -558,7 +558,6 @@ public sealed partial class Levenshtein
         double? scoreCutoff = null)
     {
         int len1 = source.Length, len2 = target.Length;
-        int? maxDistance = null;
         if (scoreCutoff.HasValue && (len1 != 0 || len2 != 0))
         {
             var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);

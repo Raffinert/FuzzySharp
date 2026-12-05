@@ -1,4 +1,4 @@
-# Benchmarks
+﻿# Benchmarks
 
 [Character scoring fast paths](CharFastPaths-README.md) compares this version
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
@@ -18,6 +18,32 @@ Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565
 | 1,000 | Jaro-Winkler | 303 μs | 5.6 μs | 0.018 |
 | 10,000 | Jaro | 18.3 ms | 0.064 ms | 0.0035 |
 | 10,000 | Jaro-Winkler | 17.5 ms | 0.063 ms | 0.0036 |
+
+**Position index without id buffers.** The index now uses chars up to 255 as direct indexes and no longer stores a symbol id for every element of each input (`idsOfP`, `symbolOfT`); other symbols still go through a dictionary. Same benchmark, Before = [374d75a](https://github.com/Raffinert/FuzzySharp/commit/374d75a):
+
+| Length | Metric | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | Jaro | 723 ns | 591 ns | 0.82 |
+| 100 | Jaro-Winkler | 711 ns | 631 ns | 0.89 |
+| 1,000 | Jaro | 6.65 μs | 5.36 μs | 0.81 |
+| 1,000 | Jaro-Winkler | 6.19 μs | 5.09 μs | 0.83 |
+| 10,000 | Jaro | 64.9 μs | 54.0 μs | 0.83 |
+| 10,000 | Jaro-Winkler | 64.8 μs | 50.7 μs | 0.78 |
+
+**Cached Jaro and Jaro-Winkler** ([CachedJaroBenchmarks.cs](CachedJaroBenchmarks.cs)). One query against 10,000 choices: the static methods index the query for every pair, `new Jaro(query)` / `new JaroWinkler(query)` index it once. Half the choices are the query with 2% edits, half unrelated texts; setup throws unless both return the same sums. Times are for all 10,000 choices.
+
+| Length | Metric | Static | Cached | Cached / Static |
+| ---: | --- | ---: | ---: | ---: |
+| 10 | Jaro | 1.35 ms | 0.99 ms | 0.74 |
+| 10 | Jaro-Winkler | 1.36 ms | 1.02 ms | 0.75 |
+| 40 | Jaro | 5.00 ms | 4.43 ms | 0.89 |
+| 40 | Jaro-Winkler | 4.67 ms | 4.36 ms | 0.93 |
+| 100 | Jaro | 10.4 ms | 9.14 ms | 0.88 |
+| 100 | Jaro-Winkler | 10.3 ms | 9.26 ms | 0.90 |
+| 1,000 | Jaro | 68.7 ms | 54.9 ms | 0.80 |
+| 1,000 | Jaro-Winkler | 63.1 ms | 54.2 ms | 0.86 |
+
+Building the index is O(m) and cheap next to the matching, which reads every choice anyway, so caching saves 7–26%. Most of a pair's time is the matching loop over the choice.
 
 **Hamming** ([HammingBenchmarks.cs](HammingBenchmarks.cs)). Chars are compared 32, 16 or 8 at a time (Vector512, Vector256, Vector128: `Equals`, `ExtractMostSignificantBits`, `PopCount`), and with a cutoff the count stops as soon as it is exceeded. Equal-length texts with about 10% differing positions; the cutoff is 1% of the length.
 

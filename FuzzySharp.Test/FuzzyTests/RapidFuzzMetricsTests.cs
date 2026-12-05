@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Xunit;
 using static Raffinert.FuzzySharp.SimilarityRatio.Scorer.ScoreCutoff;
@@ -78,6 +78,48 @@ public class RapidFuzzMetricsTests
             foreach (double c in new[] { NextDown(jw), jw, NextUp(jw), 0.75, 0.95 })
                 Assert.Equal(jw >= c ? jw : 0, JaroWinkler.Similarity(a, b, scoreCutoff: c));
         }
+    }
+
+    [Fact]
+    public void CachedJaro_And_JaroWinkler_EqualStatic_AcrossManyValues()
+    {
+        var random = new Random(61);
+        for (int q = 0; q < 300; q++)
+        {
+            int alphabet = new[] { 2, 4, 8, 26 }[random.Next(4)];
+            int max = new[] { 6, 40, 64, 70, 200, 1500 }[random.Next(6)];
+            string source = RandomString(random, max, alphabet);
+            double weight = new[] { 0.0, 0.1, 0.25 }[random.Next(3)];
+            using var jaro = new Jaro(source);
+            using var jaroWinkler = new JaroWinkler(source, weight);
+            // One instance against many values: every match must start from fresh heads.
+            for (int v = 0; v < 20; v++)
+            {
+                string value = random.Next(2) == 0
+                    ? RandomString(random, new[] { 6, 64, 70, max }[random.Next(4)], alphabet)
+                    : Mutate(random, source);
+                double word = Jaro.Similarity(source, value);
+                double jw = JaroWinkler.Similarity(source, value, weight);
+                Assert.Equal(word, jaro.SimilarityWith(value));
+                Assert.Equal(jw, jaroWinkler.SimilarityWith(value));
+                Assert.Equal(Jaro.Distance(source, value), jaro.DistanceFrom(value));
+                Assert.Equal(JaroWinkler.Distance(source, value, weight), jaroWinkler.DistanceFrom(value));
+                foreach (double c in new[] { NextDown(word), word, NextUp(word), 0.5, 0.9 })
+                {
+                    Assert.Equal(Jaro.Similarity(source, value, c), jaro.SimilarityWith(value, c));
+                    Assert.Equal(Jaro.Distance(source, value, c), jaro.DistanceFrom(value, c));
+                }
+                foreach (double c in new[] { NextDown(jw), jw, NextUp(jw), 0.75, 0.95 })
+                    Assert.Equal(JaroWinkler.Similarity(source, value, weight, c), jaroWinkler.SimilarityWith(value, c));
+            }
+        }
+    }
+
+    [Fact]
+    public void CachedJaroWinkler_ValidatesPrefixWeight()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));
+        Assert.Throws<ArgumentNullException>(() => new Jaro(null));
     }
 
     private static string Mutate(Random random, string value)
