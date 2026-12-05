@@ -558,19 +558,19 @@ Fuzz.Ratio("new york mets", "NEW YORK METS", StringPreprocessor.Full);
 
 ## Performance
 
-The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch; the 9 B is BenchmarkDotNet measurement noise.
+The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch.
 
-Measured on **2026-11-29** with Raffinert.FuzzySharp 6.0.4 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0): BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 11.0.100, Windows 11, Intel Core Ultra 9 275HX, pinned to one performance core (logical CPU 10), tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed.
+Measured on **2026-12-05** with Raffinert.FuzzySharp 7.0.0 (PR 41 head, [bf4130d](https://github.com/Raffinert/FuzzySharp/commit/bf4130d)) and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0): BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 10.0.115, Ubuntu 24.04 cloud VM, Intel Xeon 2.70 GHz (4 cores, AVX-512), pinned to one core (logical CPU 1), tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed. This host is slower than the desktop of the previous measurement, so compare the ratios rather than the absolute times.
 
-| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
-|--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
-| NaiveDp              | 150.396 ms | 0.7066 ms | 0.6264 ms |  1.00 | 14000.0000 | 12000.0000 | 275313728 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.774 ms | 0.0902 ms | 0.0799 ms |  0.71 |          - |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  97.541 ms | 0.4166 ms | 0.3693 ms |  0.65 |          - |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.343 ms | 0.0320 ms | 0.0284 ms |  0.06 |          - |          - |           - |       0.000 |
-| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.771 ms | 0.0035 ms | 0.0031 ms |  0.01 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.830 ms | 0.0052 ms | 0.0046 ms |  0.01 |          - |          - |         9 B |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.703 ms | 0.0028 ms | 0.0025 ms |  0.01 |          - |          - |      2080 B |       0.000 |
+| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Allocated   | Alloc Ratio |
+|--------------------- |-----------:|----------:|----------:|------:|-----------:|------------:|------------:|
+| NaiveDp              | 243.520 ms | 6.1344 ms | 5.4380 ms |  1.00 |  1000.0000 | 275312720 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 153.307 ms | 8.1017 ms | 7.1820 ms |  0.63 |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) | 143.047 ms | 3.0124 ms | 2.6704 ms |  0.59 |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |  17.741 ms | 1.6513 ms | 1.4639 ms |  0.07 |          - |           - |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   2.661 ms | 0.0997 ms | 0.0884 ms |  0.01 |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   2.936 ms | 0.0570 ms | 0.0505 ms |  0.01 |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   2.805 ms | 0.1172 ms | 0.1039 ms |  0.01 |          - |      2080 B |       0.000 |
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
