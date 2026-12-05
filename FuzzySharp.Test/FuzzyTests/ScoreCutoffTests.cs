@@ -103,16 +103,6 @@ public class ScoreCutoffTests
             }
     }
 
-    [Fact]
-    public void DerivedWeightedRatioScorer_KeepsItsOverride()
-    {
-        var scorer = new ConstantWeightedRatioScorer();
-        var result = ResultExtractor.ExtractOne("query", ["a", "completely different"], Identity, scorer, cutoff: 0);
-
-        Assert.Equal(42, result.Score);
-        Assert.Equal(0, result.Index);
-    }
-
     public static IEnumerable<object[]> Scorers() =>
     [
         [new WeightedRatioScorer()],
@@ -223,10 +213,5 @@ public class ScoreCutoffTests
     {
         public double Score(string input2) => inner.Score(input2);
         public void Dispose() { }
-    }
-
-    private sealed class ConstantWeightedRatioScorer : WeightedRatioScorer
-    {
-        public override double Score(string input1, string input2) => 42;
     }
 }

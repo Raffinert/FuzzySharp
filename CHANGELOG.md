@@ -2,7 +2,8 @@
 
 ## v6.0.5
 
-- `ExtractOne`, `ExtractTop` and `ExtractAll`/`ExtractSorted` (sequential, parallel and cached) pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip partial and token scoring, or the whole pair, when exact upper bounds (the length bound of the Indel ratio and the scaled maximum of each component) cannot exceed it. Results, scores and tie order are unchanged; any score above the bound is exact. On 20,000 multi-word names, default `ExtractOne` became about 3 times faster, cached `ExtractOne` about 3.2 times, `ExtractTop(5)` about 1.3 times and `ExtractOne` with `Ratio` about 1.2 times. Subclasses of `WeightedRatioScorer` and custom scorers are scored in full as before. No public API changed.
+- `ExtractOne`, `ExtractTop` and `ExtractAll`/`ExtractSorted` (sequential, parallel and cached) pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip partial and token scoring, or the whole pair, when exact upper bounds (the length bound of the Indel ratio and the scaled maximum of each component) cannot exceed it. Results, scores and tie order are unchanged; any score above the bound is exact. On 20,000 multi-word names, default `ExtractOne` became about 3 times faster, cached `ExtractOne` about 3.2 times, `ExtractTop(5)` about 1.3 times and `ExtractOne` with `Ratio` about 1.2 times. Custom scorers are scored in full as before.
+- **Breaking:** `WeightedRatioScorer` is now `sealed`, so the score-bound path cannot bypass an overridden `Score`. A public GitHub code search found no subclasses outside copies of the library; wrap the scorer instead of deriving from it.
 
 ## v6.0.4
 
