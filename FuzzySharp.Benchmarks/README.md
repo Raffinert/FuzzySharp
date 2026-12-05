@@ -4,6 +4,48 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
+## Score bounds in extraction (6.0.5)
+
+Measured on **2026-12-05**. `ExtractOne`, `ExtractTop` and `ExtractAll` now pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, then the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip the partial and token parts, or the whole pair, when exact upper bounds cannot exceed that score. Source: [ExtractionCutoffBenchmarks.cs](ExtractionCutoffBenchmarks.cs).
+
+**Latest** is this branch. **Before** is master at [851f4ec](https://github.com/Raffinert/FuzzySharp/commit/851f4ec) (6.0.4), built under a renamed assembly. Setup throws unless both return the same winners, scores, top-5 lists and match counts for every query.
+
+The workload is random multi-word names (2–5 words from a 100-word vocabulary). Each operation runs 10 queries: half are new names, half are copies of a choice with two single-character edits. Times are mean per query, with the 99.9% confidence half-width.
+
+BenchmarkDotNet 0.15.8, one launch, six warmups, ten 300 ms iterations, no outlier removal, `DOTNET_TieredCompilation=0`. Host: Linux (Ubuntu 24.04) cloud VM, Intel Xeon 2.70 GHz, 4 vCPUs, .NET 10.0.15. CPU affinity was not pinned and the VM is shared, so intervals are wider than in the Windows tables below. Treat differences under about 10% as noise.
+
+| Choices | Operation | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 1,000 | `Process.ExtractOne` (WRatio) | 1,978 ± 218 μs | 1,332 ± 90 μs | 0.68 |
+| 1,000 | Cached pipeline `ExtractOne` | 2,303 ± 184 μs | 1,448 ± 93 μs | 0.63 |
+| 1,000 | `ExtractTop(limit: 5)` | 2,055 ± 171 μs | 2,108 ± 363 μs | 1.03 |
+| 1,000 | `ExtractAll(cutoff: 80)` | 2,325 ± 303 μs | 2,233 ± 205 μs | 0.97 |
+| 1,000 | `ExtractOne` with `DefaultRatioScorer` | 184.5 ± 13.9 μs | 163.7 ± 15.0 μs | 0.89 |
+| 20,000 | `Process.ExtractOne` (WRatio) | 42.2 ± 3.6 ms | 14.7 ± 2.9 ms | 0.35 |
+| 20,000 | Cached pipeline `ExtractOne` | 49.0 ± 4.4 ms | 14.8 ± 1.4 ms | 0.30 |
+| 20,000 | `ExtractTop(limit: 5)` | 41.2 ± 3.2 ms | 31.7 ± 2.0 ms | 0.77 |
+| 20,000 | `ExtractAll(cutoff: 80)` | 47.4 ± 6.8 ms | 47.7 ± 3.1 ms | 1.01 |
+| 20,000 | `ExtractOne` with `DefaultRatioScorer` | 3.70 ± 0.24 ms | 2.88 ± 0.02 ms | 0.78 |
+
+- `ExtractOne` gains the most, because once a good match is found most candidates fail the length bound or the 90/95 caps of the partial and token parts. The cached pipeline also allocates 33–64% less, since skipped candidates are never tokenized.
+- `ExtractTop(5)` prunes only after its heap is full, against the fifth-best score, so the gain shows only on the larger set.
+- `ExtractAll(cutoff: 80)` is unchanged: a bound below 85.5 seldom rules out the token parts, and only the length bound applies.
+- Other allocations are the same; they come mostly from the benchmark's own result strings and the default string processor.
+
+Reproduce on Linux or macOS from the repository root (the PowerShell `Compare-Performance.ps1` runner automates the same baseline build):
+
+```bash
+git worktree add /tmp/fuzzysharp-base 851f4ec
+dotnet build /tmp/fuzzysharp-base/FuzzySharp/FuzzySharp.csproj -c Release -f NET10.0 \
+  -p:AssemblyName=FuzzySharp.PerformanceBaseline -p:GeneratePackageOnBuild=false
+export FuzzySharpPerformanceBaseline=/tmp/fuzzysharp-base/FuzzySharp/bin/Release/net10.0/FuzzySharp.PerformanceBaseline.dll
+dotnet build FuzzySharp.Benchmarks/FuzzySharp.Benchmarks.csproj -c Release -t:Rebuild -p:GeneratePackageOnBuild=false
+dotnet FuzzySharp.Benchmarks/bin/Release/net10.0/FuzzySharp.Benchmarks.dll --filter '*ExtractionCutoffBenchmarks*' \
+  --envVars DOTNET_TieredCompilation:0 --iterationCount 10 --iterationTime 300 --warmupCount 6 --launchCount 1 --outliers DontRemove
+```
+
+Without `FuzzySharpPerformanceBaseline`, only the `Latest` rows run.
+
 ## Measured build versus Classic
 
 Measured on **2026-11-29**. **Measured build** is Raffinert.FuzzySharp 6.0.4 built from [feccdde](https://github.com/Raffinert/FuzzySharp/commit/feccdde) (the character scoring fast paths branch). **Classic** is the original [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) **2.0.2** NuGet package. Every pair uses the same benchmark input. Speedup is `Classic mean / measured mean`.
