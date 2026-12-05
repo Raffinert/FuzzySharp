@@ -8,8 +8,9 @@ using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 namespace Raffinert.FuzzySharp.Benchmarks;
 
 /// <summary>
-/// Long strings with a score cutoff, where the minimum LCS implied by the
-/// cutoff limits the bit-parallel LCS to the Ukkonen band. Each invocation
+/// Long strings with a score cutoff, where the minimum LCS or maximum
+/// Levenshtein distance implied by the cutoff limits the bit-parallel kernel
+/// to the Ukkonen band. Each invocation
 /// runs ten queries; each query is a choice with a few word-level edits.
 /// Run with -p:FuzzySharpPerformanceBaseline=... (see README) to add Before.
 /// </summary>
@@ -26,7 +27,7 @@ public class BandedLcsBenchmarks
     [Params(300, 1000, 3000)]
     public int Length { get; set; }
 
-    [Params("Ratio90", "ExtractOneRatio", "IndelDistance5Pct")]
+    [Params("Ratio90", "ExtractOneRatio", "IndelDistance5Pct", "LevenshteinDistance5Pct", "LevenshteinNormSim90")]
     public string Operation { get; set; } = "";
 
     private string[] _choices = null!;
@@ -72,6 +73,14 @@ public class BandedLcsBenchmarks
                     foreach (var choice in _choices)
                         sum += Indel.Distance(query.AsSpan(), choice.AsSpan(), scoreCutoff: query.Length / 20);
                     break;
+                case "LevenshteinDistance5Pct":
+                    foreach (var choice in _choices)
+                        sum += Levenshtein.Distance(query, choice, scoreCutoff: query.Length / 20);
+                    break;
+                case "LevenshteinNormSim90":
+                    foreach (var choice in _choices)
+                        sum += (long)(Levenshtein.NormalizedSimilarity(query, choice, scoreCutoff: 0.9) * 1_000_000);
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(Operation));
             }
@@ -102,6 +111,14 @@ public class BandedLcsBenchmarks
                 case "IndelDistance5Pct":
                     foreach (var choice in _choices)
                         sum += Baseline.Indel.Distance(query.AsSpan(), choice.AsSpan(), scoreCutoff: query.Length / 20);
+                    break;
+                case "LevenshteinDistance5Pct":
+                    foreach (var choice in _choices)
+                        sum += Baseline.Levenshtein.Distance(query, choice, scoreCutoff: query.Length / 20);
+                    break;
+                case "LevenshteinNormSim90":
+                    foreach (var choice in _choices)
+                        sum += (long)(Baseline.Levenshtein.NormalizedSimilarity(query, choice, scoreCutoff: 0.9) * 1_000_000);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(Operation));

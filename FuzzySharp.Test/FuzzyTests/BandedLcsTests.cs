@@ -18,7 +18,7 @@ public class BandedLcsTests
 {
     // Lengths around word boundaries, small alphabets (many matches, long
     // carry chains) and related pairs (high LCS, the band actually matters).
-    private static IEnumerable<(string, string)> Pairs(int seed, int count)
+    internal static IEnumerable<(string, string)> Pairs(int seed, int count)
     {
         var random = new Random(seed);
         int[] lengths = [129, 150, 191, 192, 193, 255, 256, 257, 320, 400, 513, 700, 1100];

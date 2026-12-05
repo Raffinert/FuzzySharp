@@ -4,25 +4,31 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
-## Banded LCS on long strings (7.0.0)
+## Banded LCS and Levenshtein on long strings (7.0.0)
 
-Measured on **2026-12-05**. A cutoff on `Ratio`, `Indel.Distance` or `LongestCommonSubsequence.Similarity` is turned into a minimum LCS length. For patterns of three or more 64-bit words, each text row then updates only the words inside the Ukkonen band that every common subsequence of that length lies in, instead of the whole pattern. The minimum LCS for a ratio cutoff is computed with the same floating-point steps as the ratio, so no pair crosses the cutoff by rounding. Source: [BandedLcsBenchmarks.cs](BandedLcsBenchmarks.cs).
+Measured on **2026-12-05**. A cutoff on `Ratio`, `Indel.Distance` or `LongestCommonSubsequence.Similarity` is turned into a minimum LCS length, and a cutoff on the `Levenshtein` distance, similarity or normalized APIs into a maximum distance. For patterns of three or more 64-bit words, each text row then updates only the words inside the Ukkonen band that every qualifying alignment lies in, instead of the whole pattern. Cutoffs on ratios and normalized scores are converted with the same floating-point steps as the result, so no pair crosses the cutoff by rounding. Source: [BandedLcsBenchmarks.cs](BandedLcsBenchmarks.cs).
 
-**Latest** is this branch. **Before** is the same branch without the band, [d84144b](https://github.com/Raffinert/FuzzySharp/commit/d84144b), built under a renamed assembly. Setup throws unless both return the same sums of scores and distances and the same `ExtractOne` winners.
+**Latest** is this branch. **Before** is the same branch without the bands, [d84144b](https://github.com/Raffinert/FuzzySharp/commit/d84144b), built under a renamed assembly. Setup throws unless both return the same sums of scores and distances and the same `ExtractOne` winners.
 
-The workload is 100 texts of the given length built from a 52-word vocabulary. Each operation runs 10 queries, each a copy of a random text with about 2% of its words replaced, inserted or deleted. `Ratio90` scores the query against all 100 texts with `Fuzz.Ratio(query, text, 90)`; `ExtractOne` uses `DefaultRatioScorer`, whose bound is the best score so far; `Indel.Distance` uses a maximum distance of 5% of the query length. Times are mean per query, with the 99.9% confidence half-width. Same host and settings as the next section.
+The workload is 100 texts of the given length built from a 52-word vocabulary. Each operation runs 10 queries, each a copy of a random text with about 2% of its words replaced, inserted or deleted, and scores the query against all 100 texts: `Fuzz.Ratio(query, text, 90)`, `Indel.Distance` and `Levenshtein.Distance` with a maximum of 5% of the query length, and `Levenshtein.NormalizedSimilarity` with cutoff 0.9. `ExtractOne` uses `DefaultRatioScorer`, whose bound is the best score so far. Times are mean per query, with the 99.9% confidence half-width. Same host and settings as the next section.
 
 | Length | Operation | Before | Latest | Latest / Before |
 | ---: | --- | ---: | ---: | ---: |
-| 300 | `Fuzz.Ratio(…, 90)` × 100 | 221.9 ± 6.6 μs | 200.7 ± 18.6 μs | 0.90 |
-| 300 | `ExtractOne` with `DefaultRatioScorer` | 144.7 ± 8.4 μs | 133.9 ± 12.6 μs | 0.93 |
-| 300 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 237.1 ± 22.3 μs | 179.6 ± 13.5 μs | 0.76 |
-| 1,000 | `Fuzz.Ratio(…, 90)` × 100 | 1,617 ± 85 μs | 753 ± 11 μs | 0.47 |
-| 1,000 | `ExtractOne` with `DefaultRatioScorer` | 1,180 ± 8 μs | 1,080 ± 108 μs | 0.92 |
-| 1,000 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 1,626 ± 92 μs | 613 ± 9 μs | 0.38 |
-| 3,000 | `Fuzz.Ratio(…, 90)` × 100 | 14.77 ± 0.09 ms | 3.57 ± 0.09 ms | 0.24 |
-| 3,000 | `ExtractOne` with `DefaultRatioScorer` | 15.09 ± 1.21 ms | 8.42 ± 1.01 ms | 0.56 |
-| 3,000 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 15.41 ± 1.53 ms | 2.19 ± 0.09 ms | 0.14 |
+| 300 | `Fuzz.Ratio(…, 90)` × 100 | 237 ± 22 μs | 189 ± 10 μs | 0.80 |
+| 300 | `ExtractOne` with `DefaultRatioScorer` | 146 ± 6 μs | 149 ± 17 μs | 1.02 |
+| 300 | `Indel.Distance(…, 5%)` × 100 | 237 ± 31 μs | 181 ± 20 μs | 0.77 |
+| 300 | `Levenshtein.Distance(…, 5%)` × 100 | 462 ± 19 μs | 279 ± 23 μs | 0.61 |
+| 300 | `Levenshtein.NormalizedSimilarity(…, 0.9)` × 100 | 462 ± 11 μs | 295 ± 30 μs | 0.64 |
+| 1,000 | `Fuzz.Ratio(…, 90)` × 100 | 1,607 ± 44 μs | 742 ± 40 μs | 0.46 |
+| 1,000 | `ExtractOne` with `DefaultRatioScorer` | 1,207 ± 11 μs | 1,096 ± 64 μs | 0.91 |
+| 1,000 | `Indel.Distance(…, 5%)` × 100 | 1,593 ± 27 μs | 638 ± 105 μs | 0.40 |
+| 1,000 | `Levenshtein.Distance(…, 5%)` × 100 | 3,668 ± 229 μs | 1,020 ± 20 μs | 0.28 |
+| 1,000 | `Levenshtein.NormalizedSimilarity(…, 0.9)` × 100 | 3,709 ± 316 μs | 1,262 ± 81 μs | 0.34 |
+| 3,000 | `Fuzz.Ratio(…, 90)` × 100 | 14.75 ± 0.21 ms | 3.60 ± 0.21 ms | 0.24 |
+| 3,000 | `ExtractOne` with `DefaultRatioScorer` | 14.67 ± 0.17 ms | 8.41 ± 0.49 ms | 0.57 |
+| 3,000 | `Indel.Distance(…, 5%)` × 100 | 14.62 ± 0.08 ms | 2.18 ± 0.07 ms | 0.15 |
+| 3,000 | `Levenshtein.Distance(…, 5%)` × 100 | 29.89 ± 0.08 ms | 4.40 ± 0.16 ms | 0.15 |
+| 3,000 | `Levenshtein.NormalizedSimilarity(…, 0.9)` × 100 | 32.07 ± 2.51 ms | 6.59 ± 1.00 ms | 0.21 |
 
 - The gain grows with length, because the band width depends on the cutoff, not on the pattern: a tighter cutoff or a longer pattern skips more words per row.
 - `ExtractOne` gains less, because its bound is low until a close match is found and rows before that run in full.

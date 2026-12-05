@@ -696,6 +696,47 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
     }
 
+    /// <summary>
+    /// Uniform Levenshtein distance when it is at most <paramref name="maxDistance"/>;
+    /// otherwise some value above it. Patterns of three or more words update only
+    /// the words inside the Ukkonen band (see <see cref="Levenshtein.LevenshteinBand"/>).
+    /// T must be char.
+    /// </summary>
+    internal int LevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
+    {
+        if (!Levenshtein.IsBandNarrower(Length, text.Length, maxDistance))
+            return LevenshteinDistance(text);
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+
+        ulong[] data = _fixedData;
+        int blocks = _blocks;
+        ulong[] masks = ArrayPool<ulong>.Shared.Rent(2 * blocks);
+        int[] scores = ArrayPool<int>.Shared.Rent(blocks);
+        try
+        {
+            var band = new Levenshtein.LevenshteinBand(masks.AsSpan(0, blocks), masks.AsSpan(blocks, blocks),
+                scores.AsSpan(0, blocks), Length, text.Length, maxDistance);
+            int zeroOffset = _zeroMaskOffset;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char key = At(text, i);
+                ulong[] source = data;
+                int offset;
+                if (key <= 255u) offset = key * blocks;
+                else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
+                else offset = zeroOffset;
+                band.Range(i, out int first, out int last);
+                band.Advance(new ReadOnlySpan<ulong>(source, offset, blocks), first, last);
+            }
+            return band.Distance;
+        }
+        finally
+        {
+            ArrayPool<ulong>.Shared.Return(masks);
+            ArrayPool<int>.Shared.Return(scores);
+        }
+    }
+
     // Reinterprets a char element of a generic span. Every caller tests
     // T == char first; the check below keeps a future caller that forgets
     // from reading memory as the wrong type, and the JIT removes it for char.

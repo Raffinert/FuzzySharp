@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Edits;
+﻿using Raffinert.FuzzySharp.Edits;
 using Raffinert.FuzzySharp.Extensions;
 using Raffinert.FuzzySharp.Utils;
 using System;
@@ -44,7 +44,7 @@ public sealed partial class Levenshtein
             SequenceUtils.SwapIfSourceIsLonger(ref sourceSpan, ref targetSpan);
         }
 
-        return DistanceCutoff.Distance(DistanceTrimmed(sourceSpan, targetSpan, insertCost, deleteCost, replaceCost), scoreCutoff);
+        return DistanceCutoff.Distance(DistanceTrimmed(sourceSpan, targetSpan, insertCost, deleteCost, replaceCost, scoreCutoff ?? -1), scoreCutoff);
     }
 
     /// <summary>
@@ -77,13 +77,15 @@ public sealed partial class Levenshtein
             SequenceUtils.SwapIfSourceIsLonger(ref source, ref target);
         }
 
-        return DistanceCutoff.Distance(DistanceTrimmed(source, target, insertCost, deleteCost, replaceCost), scoreCutoff);
+        return DistanceCutoff.Distance(DistanceTrimmed(source, target, insertCost, deleteCost, replaceCost, scoreCutoff ?? -1), scoreCutoff);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    // maxDistance < 0 means no cutoff. With one, uniform costs may return any
+    // value above maxDistance for pairs beyond it, and long patterns are banded.
     private static int DistanceTrimmed<T>(
         ReadOnlySpan<T> source, ReadOnlySpan<T> target,
-        int insertCost, int deleteCost, int replaceCost) where T : IEquatable<T>
+        int insertCost, int deleteCost, int replaceCost, int maxDistance = -1) where T : IEquatable<T>
     {
         if (insertCost != 1 || deleteCost != 1 || (replaceCost != 1 && replaceCost != 2))
         {
@@ -103,7 +105,17 @@ public sealed partial class Levenshtein
 
         if (replaceCost == 1)
         {
-            return Distance(oneOff.Vector, target);
+            return maxDistance >= 0
+                ? Distance(oneOff.Vector, target, maxDistance)
+                : Distance(oneOff.Vector, target);
+        }
+
+        // Replacement cost 2 is the Indel distance: len1 + len2 - 2 * LCS.
+        long minLcs = ((long)source.Length + target.Length - maxDistance + 1) / 2;
+        if (maxDistance >= 0 && minLcs > 0)
+        {
+            int lcs = LongestCommonSubsequence.SimilarityImpl(oneOff.Vector, target, (int)minLcs);
+            return source.Length + target.Length - 2 * lcs;
         }
 
         return Indel.DistanceImpl(oneOff.Vector, target);
@@ -501,7 +513,15 @@ public sealed partial class Levenshtein
         var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);
         if (maximum == 0) return DistanceCutoff.NormalizedDistance(0.0, scoreCutoff);
 
-        var dist = Distance(source, target, insertCost, deleteCost, replaceCost);
+        int? maxDistance = null;
+        if (scoreCutoff.HasValue)
+        {
+            int k = MaxDistanceForNormalizedCutoff(maximum, scoreCutoff.Value, similarity: false);
+            if (k < 0) return 1;
+            if (k < maximum) maxDistance = k;
+        }
+
+        var dist = Distance(source, target, insertCost, deleteCost, replaceCost, maxDistance);
         var nd = dist / (double)maximum;
         return DistanceCutoff.NormalizedDistance(nd, scoreCutoff);
     }
@@ -537,8 +557,46 @@ public sealed partial class Levenshtein
         int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
         double? scoreCutoff = null)
     {
+        int len1 = source.Length, len2 = target.Length;
+        int? maxDistance = null;
+        if (scoreCutoff.HasValue && (len1 != 0 || len2 != 0))
+        {
+            var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);
+            if (maximum != 0)
+            {
+                int k = MaxDistanceForNormalizedCutoff(maximum, scoreCutoff.Value, similarity: true);
+                if (k < 0) return 0;
+                if (k < maximum)
+                {
+                    var dist = Distance(source, target, insertCost, deleteCost, replaceCost, k);
+                    return DistanceCutoff.NormalizedSimilarity(1.0 - dist / (double)maximum, scoreCutoff);
+                }
+            }
+        }
+
         var nd = NormalizedDistance(source, target, insertCost, deleteCost, replaceCost);
         return DistanceCutoff.NormalizedSimilarity(1.0 - nd, scoreCutoff);
+    }
+
+    /// <summary>
+    /// Largest distance whose normalized distance (or similarity) still meets the
+    /// cutoff, evaluated with the same floating-point steps as the result, or -1
+    /// when none does. A NaN cutoff filters nothing and gives <paramref name="maximum"/>.
+    /// </summary>
+    internal static int MaxDistanceForNormalizedCutoff(int maximum, double scoreCutoff, bool similarity)
+    {
+        if (double.IsNaN(scoreCutoff))
+            return maximum;
+
+        bool Meets(long d) => similarity
+            ? 1.0 - d / (double)maximum >= scoreCutoff
+            : !(d / (double)maximum > scoreCutoff);
+
+        double estimate = similarity ? (1 - scoreCutoff) * maximum : scoreCutoff * maximum;
+        long k = estimate >= maximum ? maximum : estimate < 0 ? -1 : (long)Math.Floor(estimate);
+        while (k < maximum && Meets(k + 1)) k++;
+        while (k >= 0 && !Meets(k)) k--;
+        return (int)k;
     }
 
     /// <summary>
@@ -574,7 +632,11 @@ public sealed partial class Levenshtein
     {
         int len1 = source.Length, len2 = target.Length;
         var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);
-        var dist = Distance(source, target, insertCost, deleteCost, replaceCost);
+        if (scoreCutoff > maximum)
+            return 0;
+        // similarity >= cutoff exactly when distance <= maximum - cutoff.
+        int? maxDistance = scoreCutoff.HasValue ? maximum - Math.Max(0, scoreCutoff.Value) : null;
+        var dist = Distance(source, target, insertCost, deleteCost, replaceCost, maxDistance);
         return DistanceCutoff.Similarity(maximum - dist, scoreCutoff);
     }
 
@@ -656,6 +718,152 @@ public sealed partial class Levenshtein
         return s1.Length <= 64
             ? MatrixSingleULong(s1, s2)
             : MatrixMultipleULongs(s1, s2);
+    }
+
+    /// <summary>
+    /// True when the Ukkonen band for <paramref name="maxDistance"/> covers fewer
+    /// words per row than the pattern of <paramref name="m"/> elements, so banding
+    /// saves work. The one- and two-word kernels are not banded.
+    /// </summary>
+    internal static bool IsBandNarrower(int m, int n, int maxDistance)
+    {
+        if (maxDistance < 0 || maxDistance < Math.Abs(m - n))
+            return false;
+        int words = (m + 63) >> 6;
+        if (words < 3)
+            return false;
+        return ((long)maxDistance + 1) / 64 + 2 < words;
+    }
+
+    /// <summary>
+    /// State of the banded Myers/Hyyrö distance. An alignment of cost at most k
+    /// passes through cell (i, j) only when |j - i| + |(m - j) - (n - i)| &lt;= k,
+    /// that is when j - i lies in [ceil((m - n - k) / 2), floor((m - n + k) / 2)].
+    /// After text element r (row r + 1) only the words holding pattern bits
+    /// [r + Lo, r + Hi] are updated.
+    ///
+    /// Words above the band keep their state; the first updated word takes the
+    /// horizontal input of the top row (+1), which can only overstate the cells
+    /// it feeds. A word below the band starts, when the band reaches it, from
+    /// the score of the word above plus one per bit, which also overstates.
+    /// Every computed value is therefore the cost of some alignment, and cells
+    /// on an optimal alignment of cost at most k are exact: the distance is
+    /// exact when it is at most k and above k otherwise.
+    /// </summary>
+    internal ref struct LevenshteinBand
+    {
+        private readonly Span<ulong> _vp;
+        private readonly Span<ulong> _vn;
+        private readonly Span<int> _scores;
+        private readonly int _m;
+        private readonly int _words;
+        private readonly int _scoreShift;
+        private readonly long _lo;
+        private readonly long _hi;
+        private int _active;
+
+        internal LevenshteinBand(Span<ulong> vp, Span<ulong> vn, Span<int> scores, int m, int n, int maxDistance)
+        {
+            _vp = vp;
+            _vn = vn;
+            _scores = scores;
+            _m = m;
+            _words = (m + 63) >> 6;
+            _scoreShift = (m - 1) & 63;
+            long d = (long)m - n;
+            _lo = -((maxDistance - d) >> 1);
+            _hi = (d + maxDistance) >> 1;
+            _active = -1;
+
+            int tail = m & 63;
+            vp.Fill(ulong.MaxValue);
+            if (tail != 0) vp[_words - 1] = (1UL << tail) - 1;
+            vn.Clear();
+            // Row 0: D[0][j] = j at the bottom bit of each word.
+            for (int b = 0; b < _words; b++)
+                scores[b] = Math.Min((b + 1) << 6, m);
+        }
+
+        internal int Distance => _scores[_words - 1];
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int Word(long bit) => (int)(Math.Max(0, Math.Min(bit, _m - 1)) >> 6);
+
+        /// <summary>Words to update for text element <paramref name="row"/>; activates new words below.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Range(int row, out int first, out int last)
+        {
+            first = Word(row + _lo);
+            last = Word(row + _hi);
+            while (_active < last)
+            {
+                _active++;
+                if (_active > 0)
+                    _scores[_active] = _scores[_active - 1] + Math.Min(64, _m - (_active << 6));
+            }
+        }
+
+        /// <summary>Advances words [first, last] by one text element with match masks <paramref name="pms"/> (all words).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Advance(ReadOnlySpan<ulong> pms, int first, int last)
+        {
+            ulong carry = 0, hpIn = 1, hnIn = 0;
+            for (int b = first; b <= last; b++)
+            {
+                ulong vp = _vp[b], vn = _vn[b];
+                ulong x = pms[b] | vn;
+                ulong u = x & vp;
+                ulong sum = unchecked(vp + u + carry);
+                carry = LongestCommonSubsequence.AddCarry(vp, u, sum);
+                ulong d0 = (sum ^ vp) | x;
+                ulong hp = vn | ~(d0 | vp);
+                ulong hn = d0 & vp;
+                int bit = b == _words - 1 ? _scoreShift : 63;
+                _scores[b] += (int)((hp >> bit) & 1) - (int)((hn >> bit) & 1);
+                ulong hpOut = hp >> 63, hnOut = hn >> 63;
+                hp = (hp << 1) | hpIn;
+                hn = (hn << 1) | hnIn;
+                _vp[b] = hn | ~(d0 | hp);
+                _vn[b] = hp & d0;
+                hpIn = hpOut;
+                hnIn = hnOut;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Uniform Levenshtein distance when it is at most <paramref name="maxDistance"/>;
+    /// otherwise some value above it. Long patterns run the banded kernel.
+    /// </summary>
+    internal static int Distance<T>(IPatternMatchVector<T> sourceVector, ReadOnlySpan<T> target, int maxDistance)
+        where T : IEquatable<T>
+    {
+        if (typeof(T) == typeof(char) && sourceVector is PatternMatchVectorChar chars)
+            return chars.LevenshteinDistance(target, maxDistance);
+
+        if (!IsBandNarrower(sourceVector.Length, target.Length, maxDistance))
+            return Distance(sourceVector, target);
+
+        int m = sourceVector.Length;
+        int words = (m + 63) >> 6;
+        ulong[] masks = ArrayPool<ulong>.Shared.Rent(2 * words);
+        int[] scores = ArrayPool<int>.Shared.Rent(words);
+        try
+        {
+            var band = new LevenshteinBand(masks.AsSpan(0, words), masks.AsSpan(words, words),
+                scores.AsSpan(0, words), m, target.Length, maxDistance);
+            for (int i = 0; i < target.Length; i++)
+            {
+                band.Range(i, out int first, out int last);
+                band.Advance(sourceVector.GetOrZero(target[i]), first, last);
+            }
+            return band.Distance;
+        }
+        finally
+        {
+            ArrayPool<ulong>.Shared.Return(masks);
+            ArrayPool<int>.Shared.Return(scores);
+        }
     }
 
     /// <summary>
