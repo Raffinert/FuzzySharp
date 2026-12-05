@@ -160,6 +160,34 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void CommonPrefixAndSuffix_MatchScalarLoops_AcrossVectorWidths()
+    {
+        var random = new Random(103);
+        for (int i = 0; i < 20000; i++)
+        {
+            string core = new(Enumerable.Range(0, random.Next(0, 150)).Select(_ => (char)('a' + random.Next(3))).ToArray());
+            string a = RandomString(random, 40, 3) + core;
+            string b = RandomString(random, 40, 3) + core;
+            if (random.Next(2) == 0) { a = core + RandomString(random, 40, 3); b = core + RandomString(random, 40, 3); }
+            int prefix = 0;
+            while (prefix < Math.Min(a.Length, b.Length) && a[prefix] == b[prefix]) prefix++;
+            int suffix = 0;
+            while (suffix < Math.Min(a.Length, b.Length) && a[a.Length - 1 - suffix] == b[b.Length - 1 - suffix]) suffix++;
+            Assert.Equal(prefix, Prefix.Similarity(a, b));
+            Assert.Equal(suffix, Postfix.Similarity(a, b));
+            Assert.Equal(suffix, Postfix.Similarity<int>(a.Select(c => (int)c).ToArray(), b.Select(c => (int)c).ToArray()));
+            var x = a.AsSpan();
+            var y = b.AsSpan();
+            var (p, q) = Raffinert.FuzzySharp.Utils.SequenceUtils.TrimCommonAffix(ref x, ref y);
+            Assert.Equal(prefix, p);
+            int innerSuffix = 0;
+            while (innerSuffix < Math.Min(a.Length, b.Length) - prefix && a[a.Length - 1 - innerSuffix] == b[b.Length - 1 - innerSuffix]) innerSuffix++;
+            Assert.Equal(innerSuffix, q);
+            Assert.Equal(a.Length - prefix - innerSuffix, x.Length);
+        }
+    }
+
+    [Fact]
     public void CachedJaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));

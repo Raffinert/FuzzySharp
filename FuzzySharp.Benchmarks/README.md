@@ -66,6 +66,43 @@ Swapping the arguments of the static API so that the shorter input is the patter
 
 **Jaro against RapidFuzz C++** ([RapidFuzzComparison/jaro_bench.cpp](RapidFuzzComparison/jaro_bench.cpp)). The table is in the main README under Performance. To rerun: `dotnet run -c Release --project FuzzySharp.Benchmarks -- --dump-jaro-pairs <dir>` writes the JaroBenchmarks pairs and prints FuzzySharp's sums. Then clone [rapidfuzz-cpp](https://github.com/rapidfuzz/rapidfuzz-cpp), build with `g++ -O3 -march=native -std=c++17 -I rapidfuzz-cpp FuzzySharp.Benchmarks/RapidFuzzComparison/jaro_bench.cpp -o jaro_bench` and run `./jaro_bench <dir>`. It prints RapidFuzz's sums, which must equal FuzzySharp's, and the median time per pair over 15 runs. Compare it with the `Latest` rows of `--filter "*.JaroBenchmarks*"`.
 
+**Levenshtein with a small cutoff** ([LevenshteinCutoffBenchmarks.cs](LevenshteinCutoffBenchmarks.cs)). A cutoff k of 3 or less runs mbleven: after trimming the common affix, every edit script of at most k operations is tried directly, with no pattern vector. A cutoff up to 31 on a pattern longer than 64 chars runs Hyyrö's small band: the 2k + 1 band cells fit in one `ulong` that slides along the diagonal, reading the match mask as a 64-bit window across pattern words, and the walk stops once the score cannot come back under k. Pairs: half a text and a copy with max(1, k/2) edits, half two unrelated texts. Before = [36d4cbb](https://github.com/Raffinert/FuzzySharp/commit/36d4cbb); times are per pair.
+
+| Length | k | Before | Latest | Latest / Before |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | 33.5 ns | 12.7 ns | 0.38 |
+| 10 | 3 | 35.7 ns | 38.3 ns | 1.08 |
+| 20 | 2 | 63.9 ns | 23.6 ns | 0.37 |
+| 40 | 3 | 119 ns | 48.7 ns | 0.41 |
+| 64 | 3 | 183 ns | 57.2 ns | 0.31 |
+| 100 | 3 | 332 ns | 68.7 ns | 0.21 |
+| 100 | 5 | 407 ns | 344 ns | 0.85 |
+| 100 | 20 | 530 ns | 475 ns | 0.90 |
+| 200 | 20 | 1,784 ns | 899 ns | 0.50 |
+| 500 | 3 | 2,367 ns | 173 ns | 0.07 |
+| 500 | 5 | 3,119 ns | 1,405 ns | 0.45 |
+| 500 | 20 | 4,483 ns | 2,219 ns | 0.50 |
+| 3,000 | 3 | 14.7 μs | 0.82 μs | 0.06 |
+| 3,000 | 5 | 20.2 μs | 9.9 μs | 0.49 |
+| 3,000 | 20 | 27.5 μs | 14.2 μs | 0.52 |
+
+At 10 chars with k = 3 mbleven's seven scripts are about 3 ns slower than the one-word kernel; every longer case is faster, so it is not gated by length.
+
+**Common prefix and suffix** ([AffixBenchmarks.cs](AffixBenchmarks.cs)). On .NET 8+ the common prefix uses `MemoryExtensions.CommonPrefixLength` and the common suffix compares 32, 16 or 8 chars at a time from the end (Vector512/256/128 `Equals`, `ExtractMostSignificantBits`, `LeadingZeroCount`) after a scalar check of the last char. The affix trimming before every metric uses both. Pairs differ in one middle position; "Ratio short" is `Fuzz.Ratio` on unrelated 10-char words, where nothing is trimmed.
+
+| Length | Metric | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 16 | Prefix | 6.4 ns | 3.8 ns | 0.59 |
+| 16 | Postfix | 7.6 ns | 5.9 ns | 0.78 |
+| 16 | Ratio | 30.0 ns | 28.1 ns | 0.94 |
+| 100 | Prefix | 25.2 ns | 6.5 ns | 0.26 |
+| 100 | Postfix | 43.1 ns | 4.9 ns | 0.11 |
+| 100 | Ratio | 97.3 ns | 27.6 ns | 0.28 |
+| 1,000 | Prefix | 149 ns | 48 ns | 0.32 |
+| 1,000 | Postfix | 328 ns | 31 ns | 0.09 |
+| 1,000 | Ratio | 583 ns | 82 ns | 0.14 |
+| 10 | Ratio short | 37.5–38.5 ns | 37.2–39.0 ns | 0.98–1.04 |
+
 **Hamming** ([HammingBenchmarks.cs](HammingBenchmarks.cs)). Chars are compared 32, 16 or 8 at a time (Vector512, Vector256, Vector128: `Equals`, `ExtractMostSignificantBits`, `PopCount`), and with a cutoff the count stops as soon as it is exceeded. Equal-length texts with about 10% differing positions; the cutoff is 1% of the length.
 
 | Length | Cutoff | Before | Latest | Latest / Before |
