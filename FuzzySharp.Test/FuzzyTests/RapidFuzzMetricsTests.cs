@@ -188,6 +188,40 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void Jaro_EarlyExits_KeepEveryScoreAtOrAboveTheCutoff()
+    {
+        // Positional filter and transposition limit: for cutoffs at, just below
+        // and just above the score, and a grid, the result must equal the score
+        // without a cutoff whenever it reaches the cutoff, and 0 otherwise.
+        var random = new Random(107);
+        var cutoffs = Enumerable.Range(1, 39).Select(k => k / 40.0).ToArray();
+        for (int i = 0; i < 4000; i++)
+        {
+            int alphabet = new[] { 2, 4, 26 }[random.Next(3)];
+            int max = new[] { 10, 64, 70, 300 }[random.Next(4)];
+            string a = RandomString(random, max, alphabet);
+            string b = random.Next(3) == 0 ? RandomString(random, max, alphabet) : Mutate(random, Mutate(random, a));
+            double jaro = Jaro.Similarity(a, b);
+            double weight = new[] { 0.1, 0.2, 0.25 }[random.Next(3)];
+            double jw = JaroWinkler.Similarity(a, b, weight);
+            using var cached = new Jaro(a);
+            using var cachedJw = new JaroWinkler(a, weight);
+            foreach (double c in cutoffs.Concat(new[] { NextDown(jaro), jaro, NextUp(jaro) }))
+            {
+                double expected = jaro >= c ? jaro : 0;
+                Assert.Equal(expected, Jaro.Similarity(a, b, c));
+                Assert.Equal(expected, cached.SimilarityWith(b, c));
+            }
+            foreach (double c in cutoffs.Concat(new[] { NextDown(jw), jw, NextUp(jw) }))
+            {
+                double expected = jw >= c ? jw : 0;
+                Assert.Equal(expected, JaroWinkler.Similarity(a, b, weight, c));
+                Assert.Equal(expected, cachedJw.SimilarityWith(b, c));
+            }
+        }
+    }
+
+    [Fact]
     public void CachedJaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));

@@ -111,11 +111,13 @@ public sealed partial class Jaro
 
         if (!p.IsEmpty && !t.IsEmpty)
         {
+            var limits = new JaroLimits(pLen, tLen, common, scoreCutoff, winklerBoost);
             int flagged = forceScan
                 ? FlagScan(p, t, bound, out transpositions)
                 : p.Length <= 64
-                    ? FlagWord(p, t, bound, out transpositions)
-                    : FlagIndexed(p, t, bound, out transpositions);
+                    ? FlagWord(p, t, bound, limits, out transpositions)
+                    : FlagIndexed(p, t, bound, limits, out transpositions);
+            if (flagged < 0) return 0;
             common += flagged;
             if (!CommonCharFilter(pLen, tLen, common, scoreCutoff, winklerBoost)) return 0;
         }
@@ -168,20 +170,23 @@ public sealed partial class Jaro
 
     // Pattern up to 64 elements: each element of t takes the first free
     // equal element of p inside its window (lowest set bit of a mask).
-    private static int FlagWord<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, out int transpositions)
-        where T : IEquatable<T>
+    private static int FlagWord<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, in JaroLimits limits,
+        out int transpositions) where T : IEquatable<T>
     {
         using var oneOff = PatternMatchVector.CreateOneOff(p);
-        return FlagWord(oneOff.Vector, p.Length, t, bound, out transpositions);
+        return FlagWord(oneOff.Vector, p.Length, t, bound, limits, out transpositions);
     }
 
     // Only the pattern has to fit one word: a text of any length has at most
     // 64 matches, so instead of a bit per text position we keep the mask of
     // each matched text element, in order, and the transposition count needs
     // no second lookup.
-    private static int FlagWord<T>(IPatternMatchVector<T> vector, int pLen, ReadOnlySpan<T> t, int bound,
-        out int transpositions) where T : IEquatable<T>
+    // Returns -1 when the limits show that the score cannot reach the cutoff.
+    internal static int FlagWord<T>(IPatternMatchVector<T> vector, int pLen, ReadOnlySpan<T> t, int bound,
+        in JaroLimits limits, out int transpositions) where T : IEquatable<T>
     {
+        transpositions = 0;
+        int minFlagged = limits.MinFlagged;
         Span<ulong> matchedMasks = stackalloc ulong[64];
         int flagged = 0;
         ulong pFlag = 0;
@@ -191,6 +196,9 @@ public sealed partial class Jaro
         int end = Math.Min(t.Length, last + bound + 1);
         for (int i = 0; i < end; i++)
         {
+            // Positional filter: even if every remaining text element matched,
+            // too few matches would remain for the cutoff.
+            if (flagged + (end - i) < minFlagged) return -1;
             int lo = Math.Max(0, i - bound);
             int hi = Math.Min(last, i + bound);
             ulong low = ~((1UL << lo) - 1);
@@ -206,22 +214,92 @@ public sealed partial class Jaro
             matchedMasks[flagged++] = mask;
         }
 
-        transpositions = 0;
+        if (flagged < minFlagged) return -1;
+        int maxTranspositions = limits.MaxTranspositions(flagged);
+        int swaps = 0;
         for (int k = 0; k < flagged; k++)
         {
             ulong patternBit = pFlag & (0UL - pFlag);
-            if ((matchedMasks[k] & patternBit) == 0) transpositions++;
+            if ((matchedMasks[k] & patternBit) == 0 && ++swaps > maxTranspositions) return -1;
             pFlag ^= patternBit;
         }
+        transpositions = swaps;
         return flagged;
     }
 
     // Longer inputs: the same greedy matching in O(len(p) + len(t)) through a position index.
-    private static int FlagIndexed<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, out int transpositions)
-        where T : IEquatable<T>
+    private static int FlagIndexed<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, int bound, in JaroLimits limits,
+        out int transpositions) where T : IEquatable<T>
     {
         using var index = JaroPositionIndex<T>.Create(p, reusable: false);
-        return index.Match(p, t, bound, out transpositions);
+        return index.Match(p, t, bound, limits, out transpositions);
+    }
+
+    /// <summary>
+    /// Early exits for the matching kernels, from the cutoff. The kernels see
+    /// inputs without the common prefix of length <c>offset</c>, whose matches
+    /// count too. Both limits come from the same monotone predicates that
+    /// decide the result (the common-character filter and the final score),
+    /// found by search around a closed-form estimate, so no rounding of the
+    /// estimate can drop a pair that reaches the cutoff.
+    /// </summary>
+    internal readonly struct JaroLimits
+    {
+        private readonly int _pLen, _tLen, _offset;
+        private readonly double _scoreCutoff, _winklerBoost;
+
+        /// <summary>True when there is a cutoff, so the kernels check the limits.</summary>
+        public bool Active => _scoreCutoff > 0;
+
+        /// <summary>Fewest kernel matches that can reach the cutoff (at most 0 when there is no cutoff).</summary>
+        public readonly int MinFlagged;
+
+        public JaroLimits(int pLen, int tLen, int offset, double scoreCutoff, double winklerBoost)
+        {
+            _pLen = pLen;
+            _tLen = tLen;
+            _offset = offset;
+            _scoreCutoff = scoreCutoff;
+            _winklerBoost = winklerBoost;
+            MinFlagged = scoreCutoff > 0 ? MinCommon(pLen, tLen, scoreCutoff, winklerBoost) - offset : 0;
+        }
+
+        // Smallest c with CommonCharFilter(c) (1 + min length when none):
+        // (c / pLen + c / tLen + 1) / 3 >= J* gives c >= (3 J* - 1) pLen tLen / (pLen + tLen),
+        // where J* is the Jaro score the cutoff needs (lower with a boost).
+        private static int MinCommon(int pLen, int tLen, double scoreCutoff, double winklerBoost)
+        {
+            int max = Math.Min(pLen, tLen);
+            double jaro = winklerBoost > 0 && scoreCutoff > 0.7
+                ? Math.Max(0.7, (scoreCutoff - winklerBoost) / (1 - winklerBoost))
+                : scoreCutoff;
+            double estimate = (3 * jaro - 1) * pLen * (double)tLen / (pLen + tLen);
+            int c = estimate <= 1 ? 1 : estimate >= max ? max : (int)estimate;
+            while (c > 1 && CommonCharFilter(pLen, tLen, c - 1, scoreCutoff, winklerBoost)) c--;
+            while (c <= max && !CommonCharFilter(pLen, tLen, c, scoreCutoff, winklerBoost)) c++;
+            return c;
+        }
+
+        /// <summary>
+        /// Most out-of-order matched pairs (counted before halving) that still
+        /// reach the cutoff with <paramref name="flagged"/> kernel matches.
+        /// </summary>
+        public int MaxTranspositions(int flagged)
+        {
+            if (_scoreCutoff <= 0) return int.MaxValue;
+            int common = flagged + _offset;
+            // Transpositions are halved and are never more than the matches.
+            // (c / pLen + c / tLen + (c - h) / c) / 3 >= J* gives h <= c (c / pLen + c / tLen + 1 - 3 J*).
+            double jaro = _winklerBoost > 0 && _scoreCutoff > 0.7
+                ? Math.Max(0.7, (_scoreCutoff - _winklerBoost) / (1 - _winklerBoost))
+                : _scoreCutoff;
+            double estimate = common * (common / (double)_pLen + common / (double)_tLen + 1 - 3 * jaro);
+            int half = estimate <= 0 ? 0 : estimate >= flagged ? flagged : (int)estimate;
+            while (half < flagged && Reaches(Calculate(_pLen, _tLen, common, 2 * (half + 1)), _scoreCutoff, _winklerBoost)) half++;
+            while (half >= 0 && !Reaches(Calculate(_pLen, _tLen, common, 2 * half), _scoreCutoff, _winklerBoost)) half--;
+            // half = -1: even no transpositions miss the cutoff.
+            return 2 * half + 1;
+        }
     }
 
     // Reference greedy matching with flag arrays, O(len(t) * window); tests compare against it.

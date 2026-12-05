@@ -64,6 +64,25 @@ Building the index is O(m) and cheap next to the matching, which reads every cho
 
 Swapping the arguments of the static API so that the shorter input is the pattern (Jaro is symmetric; a test checks both orders on 20,000 pairs with repeated characters) was measured with the `StaticReversed` mode against [924165f](https://github.com/Raffinert/FuzzySharp/commit/924165f) and not kept. With a 10-char query and a 100-char first argument it took 0.80 of the time, but with 40 and 64 chars it took 1.15 and 1.05. When the long string comes first, the position index over it is as cheap as the mask kernel over the long text.
 
+**Jaro with a cutoff: positional filter and transposition limit** ([JaroCutoffBenchmarks.cs](JaroCutoffBenchmarks.cs)), after [Joining Large String Collections with Jaro-Winkler Similarity](https://arxiv.org/abs/2610.23652) (SIGMOD 2027). With a cutoff, matching stops as soon as the matches so far plus the remaining text elements are fewer than m_min, the fewest matches that can still reach the cutoff. The transposition count stops once it exceeds the most the cutoff allows for the matches found. Both limits are found by searching around the closed form, (3τ − 1)·n1·n2 / (n1 + n2) for m_min, with the same predicates that decide the result, so rounding cannot drop a pair. For Jaro-Winkler, τ is the Jaro score that the prefix boost needs. Without a cutoff the kernels run the unchanged loops. The query is matched against 1,000 choices of the same length: a tenth are edited copies, the rest unrelated texts. Before = [a507d91](https://github.com/Raffinert/FuzzySharp/commit/a507d91); times are per pair, Jaro-Winkler.
+
+| Length | Cutoff | Mode | Before | Latest | Latest / Before |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 10 | 0.8 | Static | 138 ns | 106 ns | 0.77 |
+| 10 | 0.8 | Cached | 75 ns | 54 ns | 0.72 |
+| 10 | 0.9 | Static | 137 ns | 102 ns | 0.75 |
+| 10 | 0.9 | Cached | 77 ns | 47 ns | 0.62 |
+| 40 | 0.8 | Static | 506 ns | 403 ns | 0.80 |
+| 40 | 0.8 | Cached | 379 ns | 263 ns | 0.69 |
+| 40 | 0.9 | Static | 524 ns | 310 ns | 0.59 |
+| 40 | 0.9 | Cached | 380 ns | 166 ns | 0.44 |
+| 300 | 0.8 | Static | 2,789 ns | 2,192 ns | 0.79 |
+| 300 | 0.8 | Cached | 2,430 ns | 1,810 ns | 0.75 |
+| 300 | 0.9 | Static | 2,852 ns | 1,815 ns | 0.64 |
+| 300 | 0.9 | Cached | 2,394 ns | 1,444 ns | 0.60 |
+
+A first version that checked the limits inside the same loops made the position index 5–8% slower without a cutoff (confirmed against a control run of unchanged code), so the index keeps a separate loop for that case.
+
 **Jaro against RapidFuzz C++** ([RapidFuzzComparison/jaro_bench.cpp](RapidFuzzComparison/jaro_bench.cpp)). The table is in the main README under Performance. To rerun: `dotnet run -c Release --project FuzzySharp.Benchmarks -- --dump-jaro-pairs <dir>` writes the JaroBenchmarks pairs and prints FuzzySharp's sums. Then clone [rapidfuzz-cpp](https://github.com/rapidfuzz/rapidfuzz-cpp), build with `g++ -O3 -march=native -std=c++17 -I rapidfuzz-cpp FuzzySharp.Benchmarks/RapidFuzzComparison/jaro_bench.cpp -o jaro_bench` and run `./jaro_bench <dir>`. It prints RapidFuzz's sums, which must equal FuzzySharp's, and the median time per pair over 15 runs. Compare it with the `Latest` rows of `--filter "*.JaroBenchmarks*"`.
 
 **Levenshtein with a small cutoff** ([LevenshteinCutoffBenchmarks.cs](LevenshteinCutoffBenchmarks.cs)). A cutoff k of 3 or less runs mbleven: after trimming the common affix, every edit script of at most k operations is tried directly, with no pattern vector. A cutoff up to 31 on a pattern longer than 64 chars runs Hyyrö's small band: the 2k + 1 band cells fit in one `ulong` that slides along the diagonal, reading the match mask as a 64-bit window across pattern words, and the walk stops once the score cannot come back under k. Pairs: half a text and a copy with max(1, k/2) edits, half two unrelated texts. Before = [36d4cbb](https://github.com/Raffinert/FuzzySharp/commit/36d4cbb); times are per pair.

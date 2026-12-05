@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Collections.Generic;
 
@@ -88,7 +88,85 @@ internal struct JaroPositionIndex<T> : IDisposable where T : IEquatable<T>
     /// moves back: O(len(pattern) + len(text)).
     /// </summary>
     /// <returns>The number of matches; <paramref name="transpositions"/> counts matched pairs out of order.</returns>
-    public readonly int Match(ReadOnlySpan<T> pattern, ReadOnlySpan<T> text, int bound, out int transpositions)
+    /// <remarks>Returns -1 when <paramref name="limits"/> show that the cutoff cannot be reached.</remarks>
+    public readonly int Match(ReadOnlySpan<T> pattern, ReadOnlySpan<T> text, int bound, in Jaro.JaroLimits limits,
+        out int transpositions)
+    {
+        if (!limits.Active) return MatchUnlimited(pattern, text, bound, out transpositions);
+        transpositions = 0;
+        int minFlagged = limits.MinFlagged;
+        int pLen = pattern.Length, tLen = text.Length;
+        int[] work = null;
+        int[] heads = _head;
+        if (_distinct != null)
+        {
+            // Reusable index: match on a copy of the heads of the symbols present.
+            work = ArrayPool<int>.Shared.Rent(_headCount);
+            for (int k = 0; k < _distinctCount; k++)
+            {
+                int id = _distinct[k];
+                work[id] = _head[id];
+            }
+            heads = work;
+        }
+
+        bool[] flagsRented = ArrayPool<bool>.Shared.Rent(pLen + tLen);
+        try
+        {
+            Span<bool> pFlags = flagsRented.AsSpan(0, pLen);
+            Span<bool> tFlags = flagsRented.AsSpan(pLen, tLen);
+            pFlags.Clear();
+            tFlags.Clear();
+
+            int flagged = 0;
+            // Positional filter, checked once per 64 text elements so the
+            // matching loop itself stays as tight as without a cutoff.
+            for (int blockStart = 0; blockStart < tLen; blockStart += 64)
+            {
+                if (flagged + (tLen - blockStart) < minFlagged) return -1;
+                int blockEnd = Math.Min(tLen, blockStart + 64);
+                for (int i = blockStart; i < blockEnd; i++)
+                {
+                    int id = Find(text[i]);
+                    // _head tells whether the symbol occurs at all; heads holds the
+                    // current pointer (garbage in a copy for symbols that do not occur).
+                    if (id < 0 || _head[id] < 0) continue;
+                    int position = heads[id];
+                    int lo = i - bound;
+                    while (position >= 0 && position < lo) position = _next[position];
+                    if (position >= 0 && position <= i + bound)
+                    {
+                        pFlags[position] = true;
+                        tFlags[i] = true;
+                        flagged++;
+                        position = _next[position];
+                    }
+                    heads[id] = position;
+                }
+            }
+
+            if (flagged < minFlagged) return -1;
+            int maxTranspositions = limits.MaxTranspositions(flagged);
+            int j = 0, swaps = 0;
+            for (int i = 0; i < tLen; i++)
+            {
+                if (!tFlags[i]) continue;
+                while (!pFlags[j]) j++;
+                if (!text[i].Equals(pattern[j]) && ++swaps > maxTranspositions) return -1;
+                j++;
+            }
+            transpositions = swaps;
+            return flagged;
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(flagsRented);
+            if (work != null) ArrayPool<int>.Shared.Return(work);
+        }
+    }
+
+    // Without a cutoff: the plain loops, which the JIT compiles tighter than the ones with limit checks.
+    private readonly int MatchUnlimited(ReadOnlySpan<T> pattern, ReadOnlySpan<T> text, int bound, out int transpositions)
     {
         int pLen = pattern.Length, tLen = text.Length;
         int[] work = null;

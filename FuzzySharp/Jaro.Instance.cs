@@ -58,9 +58,11 @@ public sealed partial class Jaro : IDisposable
         if (tLen > pLen + bound) t = t.Slice(0, pLen + bound);
 
         int transpositions;
+        var limits = new JaroLimits(pLen, tLen, 0, scoreCutoff, winklerBoost);
         int common = _vector != null
-            ? FlagWord(_vector, pLen, t, bound, out transpositions)
-            : _index.Match(p, t, bound, out transpositions);
+            ? FlagWord(_vector, pLen, t, bound, limits, out transpositions)
+            : _index.Match(p, t, bound, limits, out transpositions);
+        if (common < 0) return 0;
         if (!CommonCharFilter(pLen, tLen, common, scoreCutoff, winklerBoost)) return 0;
 
         double sim = Calculate(pLen, tLen, common, transpositions);

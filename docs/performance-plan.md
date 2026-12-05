@@ -14,3 +14,19 @@ Recorded on 2026-12-05 from a comparison of the 7.0 algorithms with the RapidFuz
 | 8 | Banded OSA | Ukkonen band for OSA with a cutoff, as for Levenshtein. | High | Planned |
 
 Done in 7.0 as well: cached `Jaro` / `JaroWinkler` instances for one-to-many search (masks or the position index of the query are built once). A native comparison with RapidFuzz C++ for Jaro is in the main README. Further ideas: a cached OSA scorer, SIMD batches for OSA and Jaro, and more comparisons with RapidFuzz C++.
+
+## From "Joining Large String Collections with Jaro-Winkler Similarity" (SIGMOD 2027)
+
+Paper: [arXiv 2610.23652](https://arxiv.org/abs/2610.23652). Datasets: [DatabaseGroup/sigmod-2027-jaro-winkler-datasets](https://github.com/DatabaseGroup/sigmod-2027-jaro-winkler-datasets). Done in 7.0: the positional filter (stop when matches so far plus the remaining text cannot reach m_min = ⌈(3τ − 1)·n1·n2 / (n1 + n2)⌉) and early exit while counting transpositions, both derived from the exact result predicates (see the benchmarks README). FuzzySharp keeps RapidFuzz semantics: the boost applies when Jaro is above 0.7, and transpositions are halved with integer division.
+
+Next steps, in order:
+
+| # | Optimization | Idea | Effort |
+| ---: | --- | --- | --- |
+| 1 | DIB bitmap filter | Per string, an exact bitmap of the symbols in a small alphabet plus a hashed occurrence bitmap (symbol, occurrence number) for the rest. Popcounts of AND give an upper bound on common symbols, hence on LCS, Indel ratio and Jaro matches, before any matching. Apply first to Ratio / Indel / LCS cutoffs, then Jaro / Jaro-Winkler, then as lower bounds for Levenshtein, OSA and Damerau-Levenshtein. | Medium |
+| 2 | `FuzzyIndex` | A reusable index over a choice collection (lengths, bitmaps, pattern data) so repeated `ExtractOne` / `ExtractTop` / `Cdist` queries skip per-choice preparation and filter with item 1. | High |
+| 3 | Sparse `Process.SimilarityJoin` | Many-to-many join that returns only the pairs above a cutoff (sparse output), using length and bitmap filters instead of the dense matrix of `Cdist`. | High |
+| 4 | PUMA prefix grouping | Group strings by shared prefixes so matching state is computed once per group (the paper's PUMA). | High |
+| 5 | Measure JUMP | The paper's JUMP for many-to-many; adopt only if it beats items 1–4 on our benchmarks. | Medium |
+| 6 | Benchmarks against RapidFuzz on the authors' datasets | The join and search workloads of the paper, single-threaded and parallel, against RapidFuzz C++ (`cdist` with cutoff) on the same machine. | Medium |
+
