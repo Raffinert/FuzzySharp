@@ -1,4 +1,4 @@
-#if FUZZYSHARP_PERFORMANCE_BASELINE
+﻿#if FUZZYSHARP_PERFORMANCE_BASELINE
 extern alias baseline;
 using Baseline = baseline::Raffinert.FuzzySharp;
 #endif
@@ -9,7 +9,10 @@ namespace Raffinert.FuzzySharp.Benchmarks;
 /// <summary>
 /// Jaro with a query of up to 64 chars against 1,000 choices, static and
 /// cached. Text "same" has choices as long as the query; "x10" has choices ten
-/// times longer, which 7.0 now also matches with the single-word kernel. Half
+/// times longer, which 7.0 now also matches with the single-word kernel.
+/// "StaticReversed" passes the choice first. Making the shorter input the
+/// pattern in that order (Jaro is symmetric) was measured and not kept: it
+/// won 20% with a 10-char query and lost 5-15% with 40 and 64 chars. Half
 /// the choices contain an edited copy of the query. Run with
 /// -p:FuzzySharpPerformanceBaseline=... (see README) to add Before.
 /// </summary>
@@ -24,7 +27,7 @@ public class ShortJaroBenchmarks
     [Params("same", "x10")]
     public string Text { get; set; } = "";
 
-    [Params("Static", "Cached")]
+    [Params("Static", "Cached", "StaticReversed")]
     public string Mode { get; set; } = "";
 
     private string _query = "";
@@ -64,6 +67,8 @@ public class ShortJaroBenchmarks
         double sum = 0;
         if (Mode == "Static")
             foreach (var choice in _choices) sum += Jaro.Similarity(_query, choice);
+        else if (Mode == "StaticReversed")
+            foreach (var choice in _choices) sum += Jaro.Similarity(choice, _query);
         else
         {
             using var jaro = new Jaro(_query);
@@ -79,6 +84,8 @@ public class ShortJaroBenchmarks
         double sum = 0;
         if (Mode == "Static")
             foreach (var choice in _choices) sum += Baseline.Jaro.Similarity(_query, choice);
+        else if (Mode == "StaticReversed")
+            foreach (var choice in _choices) sum += Baseline.Jaro.Similarity(choice, _query);
         else
         {
             using var jaro = new Baseline.Jaro(_query);

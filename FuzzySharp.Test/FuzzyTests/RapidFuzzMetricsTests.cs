@@ -134,6 +134,32 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void Jaro_IsSymmetric_AgainstTheUnswappedScan()
+    {
+        // Greedy window matching gives the same score in both argument orders,
+        // on every path. Small alphabets give many repeated characters.
+        var random = new Random(71);
+        for (int i = 0; i < 20000; i++)
+        {
+            int alphabet = new[] { 1, 2, 3, 4, 26 }[random.Next(5)];
+            int maxA = new[] { 8, 64, 70, 300 }[random.Next(4)];
+            int maxB = new[] { 8, 64, 70, 300 }[random.Next(4)];
+            string a = new(Enumerable.Range(0, random.Next(maxA + 1)).Select(_ => (char)('a' + random.Next(alphabet))).ToArray());
+            string b = random.Next(3) == 0 && a.Length > 0
+                ? Mutate(random, a + a)
+                : new(Enumerable.Range(0, random.Next(maxB + 1)).Select(_ => (char)('a' + random.Next(alphabet))).ToArray());
+            double ab = Jaro.SimilarityCore(a.AsSpan(), b.AsSpan(), 0, forceScan: true);
+            double ba = Jaro.SimilarityCore(b.AsSpan(), a.AsSpan(), 0, forceScan: true);
+            Assert.Equal(ab, ba);
+            Assert.Equal(ab, Jaro.Similarity(a, b));
+            Assert.Equal(ab, Jaro.Similarity(b, a));
+            Assert.Equal(JaroWinkler.Similarity(a, b), JaroWinkler.Similarity(b, a));
+            using var cached = new Jaro(a);
+            Assert.Equal(ab, cached.SimilarityWith(b));
+        }
+    }
+
+    [Fact]
     public void CachedJaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new JaroWinkler("a", 0.3));
