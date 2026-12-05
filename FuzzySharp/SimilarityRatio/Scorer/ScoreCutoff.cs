@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.CompilerServices;
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer;
@@ -71,4 +71,34 @@ internal static class ScoreCutoff
         int minimumDistance = Math.Abs(len1 - len2);
         return 100 * (1 - minimumDistance / (double)maximum);
     }
+
+    /// <summary>
+    /// Smallest LCS length whose Indel ratio for strings of total length
+    /// <paramref name="maximum"/> reaches <paramref name="scoreCutoff"/>,
+    /// or <c>maximum / 2 + 1</c> when none does. The estimate is corrected with
+    /// the exact floating-point steps of the ratio, so rounding cannot move a
+    /// pair across the cutoff.
+    /// </summary>
+    internal static int MinIndelRatioLcs(int maximum, double scoreCutoff)
+    {
+        if (!(scoreCutoff > 0) || maximum <= 0)
+            return 0;
+        int limit = maximum / 2 + 1;
+        if (scoreCutoff > 100)
+            return limit;
+
+        double maxDistance = (1 - scoreCutoff / 100) * maximum;
+        long lcs = (long)Math.Ceiling((maximum - maxDistance) / 2);
+        if (lcs < 0) lcs = 0;
+        if (lcs > limit) lcs = limit;
+        while (lcs > 0 && IndelRatioFromLcs(maximum, lcs - 1) >= scoreCutoff)
+            lcs--;
+        while (lcs < limit && IndelRatioFromLcs(maximum, lcs) < scoreCutoff)
+            lcs++;
+        return (int)lcs;
+    }
+
+    // Same steps as DefaultRatioStrategy and Indel.NormalizedSimilarity.
+    private static double IndelRatioFromLcs(int maximum, long lcs) =>
+        100 * (1 - (int)(maximum - 2 * lcs) / (double)maximum);
 }

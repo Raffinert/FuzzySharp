@@ -45,7 +45,12 @@ public sealed class WeightedRatioScorer : ScorerBase
                 return upperBound;
         }
 
-        double baseRatio = Fuzz.Ratio(input1, input2);
+        // A base ratio not above scoreBound may come back as 0: it then cannot
+        // be the result, and every check below compares it with
+        // max(baseRatio, scoreBound) or with a component that beats it.
+        double baseRatio = prune
+            ? Fuzz.Ratio(input1, input2, ScoreCutoff.NextUp(scoreBound))
+            : Fuzz.Ratio(input1, input2);
         if (baseRatio >= MaxScaledScore)
             return baseRatio;
 

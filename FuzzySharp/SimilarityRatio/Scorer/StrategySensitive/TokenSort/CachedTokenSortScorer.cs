@@ -29,7 +29,7 @@ public sealed class CachedTokenSortScorer : ICachedRatioScorer
 
     /// <inheritdoc/>
     public double Score(string input2, double scoreCutoff) =>
-        ScoreCutoff.Filter(Score(input2), scoreCutoff);
+        _strategy.Calculate(input2.NormalizeSpacesAndSort(), scoreCutoff);
 
 
     public void Dispose()

@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Utils;
+﻿using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Runtime.CompilerServices;
 
@@ -33,6 +33,43 @@ public sealed partial class Indel
         var normalizedSimilarity = 1 - normalizedDistance;
 
         return normalizedSimilarity;
+    }
+
+    /// <summary>
+    /// <see cref="NormalizedSimilarityChar(ReadOnlySpan{char}, ReadOnlySpan{char})"/>
+    /// that returns 0 when the LCS of the untrimmed spans is below
+    /// <paramref name="minLcs"/>. Long patterns then run the banded LCS.
+    /// </summary>
+    internal static double NormalizedSimilarityChar(
+        ReadOnlySpan<char> s1,
+        ReadOnlySpan<char> s2,
+        int minLcs)
+    {
+        var maximum = s1.Length + s2.Length;
+        SequenceUtils.TrimCommonAffix(ref s1, ref s2);
+        SequenceUtils.SwapIfSourceIsLonger(ref s1, ref s2);
+
+        // The trimmed affix is part of every LCS.
+        int innerCutoff = minLcs - (maximum - s1.Length - s2.Length) / 2;
+        int lcs;
+        if (s1.Length == 0)
+            lcs = 0;
+        else if (s1.Length <= 64)
+            lcs = SingleWordCharPattern.Similarity(s1, s2);
+        else
+        {
+            using var oneOff = PatternMatchVector.CreateOneOff(s1);
+            lcs = innerCutoff > 0
+                ? LongestCommonSubsequence.SimilarityImpl(oneOff.Vector, s2, innerCutoff)
+                : LongestCommonSubsequence.SimilarityImpl(oneOff.Vector, s2);
+        }
+
+        if (lcs < innerCutoff)
+            return 0;
+
+        int distance = s1.Length + s2.Length - 2 * lcs;
+        var normalizedDistance = maximum == 0 ? 0 : distance / (double)maximum;
+        return 1 - normalizedDistance;
     }
 
     /// <summary>
@@ -112,6 +149,19 @@ public sealed partial class Indel
             return scoreCutoff.Value + 1;
 
         SequenceUtils.TrimCommonAffixAndSwapIfNeeded(ref s1, ref s2);
+
+        // distance = len1 + len2 - 2 * lcs, so a maximum distance is a minimum
+        // LCS, which limits long inputs to the Ukkonen band.
+        if (scoreCutoff.HasValue && s1.Length > 0)
+        {
+            long minLcs = ((long)s1.Length + s2.Length - scoreCutoff.Value + 1) / 2;
+            if (minLcs > 0)
+            {
+                using var oneOff = PatternMatchVector.CreateOneOff(s1);
+                int lcs = LongestCommonSubsequence.SimilarityImpl(oneOff.Vector, s2, (int)minLcs);
+                return DistanceCutoff.Distance(s1.Length + s2.Length - 2 * lcs, scoreCutoff);
+            }
+        }
 
         return DistanceCutoff.Distance(DistanceImpl(s1, s2), scoreCutoff);
     }

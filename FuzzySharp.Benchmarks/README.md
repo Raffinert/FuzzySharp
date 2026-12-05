@@ -4,6 +4,32 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
+## Banded LCS on long strings (7.0.0)
+
+Measured on **2026-12-05**. A cutoff on `Ratio`, `Indel.Distance` or `LongestCommonSubsequence.Similarity` is turned into a minimum LCS length. For patterns of three or more 64-bit words, each text row then updates only the words inside the Ukkonen band that every common subsequence of that length lies in, instead of the whole pattern. The minimum LCS for a ratio cutoff is computed with the same floating-point steps as the ratio, so no pair crosses the cutoff by rounding. Source: [BandedLcsBenchmarks.cs](BandedLcsBenchmarks.cs).
+
+**Latest** is this branch. **Before** is the same branch without the band, [d84144b](https://github.com/Raffinert/FuzzySharp/commit/d84144b), built under a renamed assembly. Setup throws unless both return the same sums of scores and distances and the same `ExtractOne` winners.
+
+The workload is 100 texts of the given length built from a 52-word vocabulary. Each operation runs 10 queries, each a copy of a random text with about 2% of its words replaced, inserted or deleted. `Ratio90` scores the query against all 100 texts with `Fuzz.Ratio(query, text, 90)`; `ExtractOne` uses `DefaultRatioScorer`, whose bound is the best score so far; `Indel.Distance` uses a maximum distance of 5% of the query length. Times are mean per query, with the 99.9% confidence half-width. Same host and settings as the next section.
+
+| Length | Operation | Before | Latest | Latest / Before |
+| ---: | --- | ---: | ---: | ---: |
+| 300 | `Fuzz.Ratio(…, 90)` × 100 | 221.9 ± 6.6 μs | 200.7 ± 18.6 μs | 0.90 |
+| 300 | `ExtractOne` with `DefaultRatioScorer` | 144.7 ± 8.4 μs | 133.9 ± 12.6 μs | 0.93 |
+| 300 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 237.1 ± 22.3 μs | 179.6 ± 13.5 μs | 0.76 |
+| 1,000 | `Fuzz.Ratio(…, 90)` × 100 | 1,617 ± 85 μs | 753 ± 11 μs | 0.47 |
+| 1,000 | `ExtractOne` with `DefaultRatioScorer` | 1,180 ± 8 μs | 1,080 ± 108 μs | 0.92 |
+| 1,000 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 1,626 ± 92 μs | 613 ± 9 μs | 0.38 |
+| 3,000 | `Fuzz.Ratio(…, 90)` × 100 | 14.77 ± 0.09 ms | 3.57 ± 0.09 ms | 0.24 |
+| 3,000 | `ExtractOne` with `DefaultRatioScorer` | 15.09 ± 1.21 ms | 8.42 ± 1.01 ms | 0.56 |
+| 3,000 | `Indel.Distance(…, scoreCutoff: 5%)` × 100 | 15.41 ± 1.53 ms | 2.19 ± 0.09 ms | 0.14 |
+
+- The gain grows with length, because the band width depends on the cutoff, not on the pattern: a tighter cutoff or a longer pattern skips more words per row.
+- `ExtractOne` gains less, because its bound is low until a close match is found and rows before that run in full.
+- Strings up to 128 characters keep the one- and two-word register kernels and are not banded; the short-name extraction benchmarks below are unchanged within noise.
+
+Reproduce as in the next section, with `git worktree add /tmp/fuzzysharp-base d84144b` and `--filter '*BandedLcsBenchmarks*'`.
+
 ## Score bounds in extraction (7.0.0)
 
 Measured on **2026-12-05**. `ExtractOne`, `ExtractTop` and `ExtractAll` now pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, then the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip the partial and token parts, or the whole pair, when exact upper bounds cannot exceed that score. Source: [ExtractionCutoffBenchmarks.cs](ExtractionCutoffBenchmarks.cs).

@@ -64,7 +64,10 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
                 return upperBound;
         }
 
-        double baseRatio = _baseRatioScorer.Score(input2);
+        // As in WeightedRatioScorer, a base ratio not above scoreBound may be 0.
+        double baseRatio = prune
+            ? _baseRatioScorer.Score(input2, ScoreCutoff.NextUp(scoreBound))
+            : _baseRatioScorer.Score(input2);
         if (baseRatio >= MaxScaledScore)
             return baseRatio;
 

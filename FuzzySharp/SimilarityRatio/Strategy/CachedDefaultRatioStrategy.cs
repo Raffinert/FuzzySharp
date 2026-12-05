@@ -1,5 +1,6 @@
 ﻿using System;
 using Raffinert.FuzzySharp.PreProcess;
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer;
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Strategy;
 
@@ -24,6 +25,26 @@ internal class CachedDefaultRatioStrategy : ICachedStrategy
         }
 
         return 100 * _indel.NormalizedSimilarityWith(processedInput2);
+    }
+
+    public double Calculate(string input2, double scoreCutoff)
+    {
+        var processedInput2 = _preprocessor(input2);
+        int len1 = _indel.SourceLength;
+        int len2 = processedInput2.Length;
+        // An empty side scores 0, as in Calculate(string).
+        if (len2 == 0 || len1 == 0)
+        {
+            return 0;
+        }
+
+        int minLcs = ScoreCutoff.MinIndelRatioLcs(len1 + len2, scoreCutoff);
+        if (minLcs > Math.Min(len1, len2))
+        {
+            return 0;
+        }
+
+        return ScoreCutoff.Filter(100 * _indel.NormalizedSimilarityWith(processedInput2, minLcs), scoreCutoff);
     }
 
     public void Dispose()
