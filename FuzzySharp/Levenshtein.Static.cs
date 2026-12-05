@@ -22,13 +22,21 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as <c>scoreCutoff + 1</c>.</param>
     /// <returns>The Levenshtein distance.</returns>
     public static int Distance(
         string source, string target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        int? scoreCutoff = null)
     {
         var sourceSpan = source.AsSpan();
         var targetSpan = target.AsSpan();
+        // Every alignment inserts or deletes at least the length difference.
+        if (insertCost >= 0 && deleteCost >= 0 && DistanceCutoff.Exceeds(
+                targetSpan.Length >= sourceSpan.Length ? (long)(targetSpan.Length - sourceSpan.Length) * insertCost : (long)(sourceSpan.Length - targetSpan.Length) * deleteCost,
+                scoreCutoff))
+            return scoreCutoff.Value + 1;
+
         SequenceUtils.TrimCommonAffix(ref sourceSpan, ref targetSpan);
 
         if (insertCost == deleteCost)
@@ -36,7 +44,7 @@ public sealed partial class Levenshtein
             SequenceUtils.SwapIfSourceIsLonger(ref sourceSpan, ref targetSpan);
         }
 
-        return DistanceTrimmed(sourceSpan, targetSpan, insertCost, deleteCost, replaceCost);
+        return DistanceCutoff.Distance(DistanceTrimmed(sourceSpan, targetSpan, insertCost, deleteCost, replaceCost), scoreCutoff);
     }
 
     /// <summary>
@@ -48,12 +56,20 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as <c>scoreCutoff + 1</c>.</param>
     /// <returns>The Levenshtein distance.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Distance<T>(
         ReadOnlySpan<T> source, ReadOnlySpan<T> target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1) where T : IEquatable<T>
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
+        // Every alignment inserts or deletes at least the length difference.
+        if (insertCost >= 0 && deleteCost >= 0 && DistanceCutoff.Exceeds(
+                target.Length >= source.Length ? (long)(target.Length - source.Length) * insertCost : (long)(source.Length - target.Length) * deleteCost,
+                scoreCutoff))
+            return scoreCutoff.Value + 1;
+
         SequenceUtils.TrimCommonAffix(ref source, ref target);
 
         if (insertCost == deleteCost)
@@ -61,7 +77,7 @@ public sealed partial class Levenshtein
             SequenceUtils.SwapIfSourceIsLonger(ref source, ref target);
         }
 
-        return DistanceTrimmed(source, target, insertCost, deleteCost, replaceCost);
+        return DistanceCutoff.Distance(DistanceTrimmed(source, target, insertCost, deleteCost, replaceCost), scoreCutoff);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -473,19 +489,21 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional maximum normalized distance. A distance above it is returned as 1.</param>
     /// <returns>Normalized distance (0 = identical, 1 = completely different).</returns>
     public static double NormalizedDistance(
         ReadOnlySpan<char> source, ReadOnlySpan<char> target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        double? scoreCutoff = null)
     {
         int len1 = source.Length, len2 = target.Length;
-        if (len1 == 0 && len2 == 0) return 0.0;
+        if (len1 == 0 && len2 == 0) return DistanceCutoff.NormalizedDistance(0.0, scoreCutoff);
         var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);
-        if (maximum == 0) return 0.0;
+        if (maximum == 0) return DistanceCutoff.NormalizedDistance(0.0, scoreCutoff);
 
         var dist = Distance(source, target, insertCost, deleteCost, replaceCost);
         var nd = dist / (double)maximum;
-        return nd;
+        return DistanceCutoff.NormalizedDistance(nd, scoreCutoff);
     }
 
     /// <summary>
@@ -496,11 +514,13 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional maximum normalized distance. A distance above it is returned as 1.</param>
     /// <returns>Normalized distance (0 = identical, 1 = completely different).</returns>
     public static double NormalizedDistance(
         string source, string target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
-        => NormalizedDistance(source.AsSpan(), target.AsSpan(), insertCost, deleteCost, replaceCost);
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        double? scoreCutoff = null)
+        => NormalizedDistance(source.AsSpan(), target.AsSpan(), insertCost, deleteCost, replaceCost, scoreCutoff);
 
     /// <summary>
     /// Computes the normalized Levenshtein similarity in [0, 1] (1 - normalized distance).
@@ -510,13 +530,15 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional minimum normalized similarity. A similarity below it is returned as 0.</param>
     /// <returns>Normalized similarity (1 = identical, 0 = completely different).</returns>
     public static double NormalizedSimilarity(
         ReadOnlySpan<char> source, ReadOnlySpan<char> target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        double? scoreCutoff = null)
     {
         var nd = NormalizedDistance(source, target, insertCost, deleteCost, replaceCost);
-        return 1.0 - nd;
+        return DistanceCutoff.NormalizedSimilarity(1.0 - nd, scoreCutoff);
     }
 
     /// <summary>
@@ -527,11 +549,13 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional minimum normalized similarity. A similarity below it is returned as 0.</param>
     /// <returns>Normalized similarity (1 = identical, 0 = completely different).</returns>
     public static double NormalizedSimilarity(
         string source, string target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
-        => NormalizedSimilarity(source.AsSpan(), target.AsSpan(), insertCost, deleteCost, replaceCost);
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        double? scoreCutoff = null)
+        => NormalizedSimilarity(source.AsSpan(), target.AsSpan(), insertCost, deleteCost, replaceCost, scoreCutoff);
 
     /// <summary>
     /// Computes the Levenshtein similarity (maximum possible distance minus actual distance).
@@ -541,15 +565,17 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional minimum similarity. A similarity below it is returned as 0.</param>
     /// <returns>The Levenshtein similarity score.</returns>
     public static int Similarity(
         ReadOnlySpan<char> source, ReadOnlySpan<char> target,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        int? scoreCutoff = null)
     {
         int len1 = source.Length, len2 = target.Length;
         var maximum = LevenshteinMaximum(len1, len2, insertCost, deleteCost, replaceCost);
         var dist = Distance(source, target, insertCost, deleteCost, replaceCost);
-        return maximum - dist;
+        return DistanceCutoff.Similarity(maximum - dist, scoreCutoff);
     }
 
     /// <summary>
@@ -560,11 +586,13 @@ public sealed partial class Levenshtein
     /// <param name="insertCost">Cost of an insertion.</param>
     /// <param name="deleteCost">Cost of a deletion.</param>
     /// <param name="replaceCost">Cost of a replacement.</param>
+    /// <param name="scoreCutoff">Optional minimum similarity. A similarity below it is returned as 0.</param>
     /// <returns>The Levenshtein similarity score.</returns>
     public static int Similarity(
         string source, string s2,
-        int insertCost = 1, int deleteCost = 1, int replaceCost = 1)
-        => Similarity(source.AsSpan(), s2.AsSpan(), insertCost, deleteCost, replaceCost);
+        int insertCost = 1, int deleteCost = 1, int replaceCost = 1,
+        int? scoreCutoff = null)
+        => Similarity(source.AsSpan(), s2.AsSpan(), insertCost, deleteCost, replaceCost, scoreCutoff);
 
     /// <summary>
     /// Computes the Levenshtein distance between two sequences with custom operation costs using a dynamic programming approach.

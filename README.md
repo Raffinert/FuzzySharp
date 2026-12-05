@@ -424,6 +424,10 @@ int distance = Levenshtein.Distance("kitten", "sitting");
 double similarity = Levenshtein.NormalizedSimilarity("kitten", "sitting");
 // 0.5714285714285714
 
+// With a cutoff: a distance above it is returned as scoreCutoff + 1
+int capped = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
+// 3
+
 // Edit operations to transform one string into another
 EditOp[] ops = Levenshtein.GetEditOps("kitten", "sitting");
 // [REPLACE(0, 0), REPLACE(4, 4), INSERT(6, 6)]
@@ -579,7 +583,7 @@ public sealed class CustomScorer : IRatioScorer
 }
 ```
 
-The optional `scoreCutoff` argument was removed from Indel, Levenshtein, and longest-common-subsequence distance and similarity APIs. Compute the result first and apply any threshold explicitly:
+The optional `scoreCutoff` argument was removed from Indel, Levenshtein, and longest-common-subsequence distance and similarity APIs (v7 restores it). Compute the result first and apply any threshold explicitly:
 
 ```csharp
 // v5
@@ -591,6 +595,31 @@ bool isWithinCutoff = distance <= 2;
 ```
 
 This does not remove extraction filtering: `Process` and `ResultExtractor` still accept `cutoff`, now as a `double`. Raw edit distances and unnormalized similarity counts remain `int`; normalized distance and similarity values remain `double` in the range 0–1.
+
+### From Raffinert.FuzzySharp v6 to v7
+
+Scorers and distance APIs accept a score cutoff again. Below the cutoff a scorer returns 0, and the built-in ones skip work for pairs that cannot reach it:
+
+```csharp
+double score = Fuzz.WeightedRatio("new york mets", "atlanta braves", scoreCutoff: 80);
+// 0 (the exact score is below 80)
+
+int distance = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
+// 3 (= scoreCutoff + 1: the distance exceeds the cutoff)
+```
+
+- `IRatioScorer` gained `double Score(string input1, string input2, double scoreCutoff)` and `ICachedRatioScorer` gained `double Score(string input2, double scoreCutoff)` (likewise the generic interfaces). Scorers derived from `ScorerBase` inherit a default that scores in full and filters. A class that implements an interface directly must add the method, for example:
+
+```csharp
+public double Score(string input1, string input2, double scoreCutoff)
+{
+    double score = Score(input1, input2);
+    return score >= scoreCutoff ? score : 0;
+}
+```
+
+- `WeightedRatioScorer` is `sealed`; wrap it instead of deriving from it.
+- Extraction passes the cutoff, the current best (`ExtractOne`) or the lowest kept score (`ExtractTop`) to the scorer, so custom scorers that implement the cutoff method can skip work too.
 
 ## Credits
 

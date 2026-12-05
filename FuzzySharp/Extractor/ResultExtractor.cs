@@ -20,7 +20,7 @@ public static partial class ResultExtractor
         double cutoff)
     {
         // A candidate must reach cutoff and beat the current best, so the
-        // scorer may skip work for anything that cannot (see IScoreCutoffScorer).
+        // scorer may skip work for anything that cannot (see IRatioScorer.Score with a cutoff).
         var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
         var index = 0;
         var bestIndex = 0;

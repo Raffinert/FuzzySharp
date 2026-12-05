@@ -20,7 +20,6 @@ public class ScoreCutoffTests
         "a", "co", "inc", "new", "york", "mets", "chicago", "cubs", "ny", "zx"
     ];
 
-    private static readonly double[] Bounds = [double.NegativeInfinity, -1e-300, 0, 30, 50, 54, 60, 70, 85.5, 90, 94.9, 95, 99, 100];
     private static readonly double[] Cutoffs = [0, 40, 60, 75, 85.5, 90, 95, 100];
     private static readonly Func<string, string> Identity = value => value;
 
@@ -57,50 +56,149 @@ public class ScoreCutoffTests
         return (queryList, choiceList);
     }
 
-    private static void AssertContract(double exact, double pruned, double bound)
+    private static readonly double[] PublicCutoffs = [double.NegativeInfinity, -1, 0, 1e-300, 30, 50, 54, 60, 70, 85.5, 90, 94.9, 95, 99, 100, 101];
+
+    // Public contract: the exact score when it reaches the cutoff, otherwise 0.
+    private static void AssertCutoff(double exact, double actual, double cutoff)
     {
-        if (exact > bound)
-            Assert.Equal(exact, pruned);
+        if (exact >= cutoff)
+            Assert.Equal(exact, actual);
         else
-            Assert.True(pruned <= bound, $"pruned {pruned} above bound {bound} (exact {exact})");
+            Assert.Equal(0, actual);
+    }
+
+    public static IEnumerable<object[]> AllScorers() =>
+    [
+        [new WeightedRatioScorer()],
+        [new DefaultRatioScorer()],
+        [new PartialRatioScorer()],
+        [new TokenSortScorer()],
+        [new TokenSetScorer()],
+        [new PartialTokenSetScorer()],
+        [new TokenDifferenceScorer()],
+    ];
+
+    [Theory]
+    [MemberData(nameof(AllScorers))]
+    public void Scorer_CutoffContract_HoldsForRandomPairs(IRatioScorer scorer)
+    {
+        var (queries, choices) = Data(11, 30, 120);
+        foreach (var query in queries.Concat(new[] { "" }))
+            foreach (var choice in choices.Concat(new[] { "" }))
+            {
+                double exact = scorer.Score(query, choice);
+                foreach (double cutoff in PublicCutoffs)
+                    AssertCutoff(exact, scorer.Score(query, choice, cutoff), cutoff);
+            }
     }
 
     [Fact]
-    public void WeightedRatio_CutoffContract_HoldsForRandomPairs()
+    public void CachedWeightedRatio_CutoffContract_HoldsForRandomPairs()
     {
-        var (queries, choices) = Data(11, 40, 150);
-        var scorer = new WeightedRatioScorer();
-        var cutoffScorer = (IScoreCutoffScorer)scorer;
+        var (queries, choices) = Data(12, 30, 120);
         foreach (var query in queries)
         {
             using var cached = new CachedWeightedRatioScorer(query);
-            var cachedCutoff = (ICachedScoreCutoffScorer)cached;
+            using var cachedSort = new CachedTokenSortScorer(query);
             foreach (var choice in choices)
             {
-                double exact = scorer.Score(query, choice);
-                double exactCached = cached.Score(choice);
-                foreach (double bound in Bounds)
+                double exact = cached.Score(choice);
+                double exactSort = cachedSort.Score(choice);
+                foreach (double cutoff in PublicCutoffs)
                 {
-                    AssertContract(exact, cutoffScorer.Score(query, choice, bound), bound);
-                    AssertContract(exactCached, cachedCutoff.Score(choice, bound), bound);
+                    AssertCutoff(exact, cached.Score(choice, cutoff), cutoff);
+                    AssertCutoff(exactSort, cachedSort.Score(choice, cutoff), cutoff);
                 }
             }
         }
     }
 
     [Fact]
-    public void Ratio_CutoffContract_HoldsForRandomPairs()
+    public void PartialRatio_Cutoff_MatchesFullSearch_ForShortAndLongPatterns()
     {
-        var (queries, choices) = Data(12, 40, 150);
-        var scorer = new DefaultRatioScorer();
-        var cutoffScorer = (IScoreCutoffScorer)scorer;
-        foreach (var query in queries.Concat(new[] { "" }))
-            foreach (var choice in choices.Concat(new[] { "" }))
+        var random = new Random(21);
+        foreach (string alphabet in new[] { "abcd", "abcdefghij", "абвгдеж", "a b" })
+            for (int i = 0; i < 400; i++)
             {
-                double exact = scorer.Score(query, choice);
-                foreach (double bound in Bounds)
-                    AssertContract(exact, cutoffScorer.Score(query, choice, bound), bound);
+                string a = new string(Enumerable.Range(0, random.Next(1, 80)).Select(_ => alphabet[random.Next(alphabet.Length)]).ToArray());
+                string b = new string(Enumerable.Range(0, random.Next(1, 160)).Select(_ => alphabet[random.Next(alphabet.Length)]).ToArray());
+                double exact = Fuzz.PartialRatio(a, b);
+                // Cutoffs at, just above and just below the exact score are the edge cases.
+                foreach (double cutoff in PublicCutoffs.Concat(new[] { exact, ScoreCutoff.NextUp(exact), ScoreCutoff.NextDown(exact) }))
+                    AssertCutoff(exact, Fuzz.PartialRatio(a, b, cutoff), cutoff);
             }
+    }
+
+    [Fact]
+    public void FuzzOverloads_ApplyCutoff()
+    {
+        var (queries, choices) = Data(16, 10, 60);
+        var pairs = new (Func<string, string, double> Plain, Func<string, string, double, double> Cut)[]
+        {
+            (Fuzz.Ratio, Fuzz.Ratio), (Fuzz.PartialRatio, Fuzz.PartialRatio),
+            (Fuzz.TokenSortRatio, Fuzz.TokenSortRatio), (Fuzz.PartialTokenSortRatio, Fuzz.PartialTokenSortRatio),
+            (Fuzz.TokenSetRatio, Fuzz.TokenSetRatio), (Fuzz.PartialTokenSetRatio, Fuzz.PartialTokenSetRatio),
+            (Fuzz.TokenDifferenceRatio, Fuzz.TokenDifferenceRatio), (Fuzz.PartialTokenDifferenceRatio, Fuzz.PartialTokenDifferenceRatio),
+            (Fuzz.TokenInitialismRatio, Fuzz.TokenInitialismRatio), (Fuzz.PartialTokenInitialismRatio, Fuzz.PartialTokenInitialismRatio),
+            (Fuzz.TokenAbbreviationRatio, Fuzz.TokenAbbreviationRatio), (Fuzz.PartialTokenAbbreviationRatio, Fuzz.PartialTokenAbbreviationRatio),
+            (Fuzz.WeightedRatio, Fuzz.WeightedRatio),
+        };
+        foreach (var (plain, cut) in pairs)
+            foreach (var query in queries)
+                foreach (var choice in choices)
+                {
+                    double exact = plain(query, choice);
+                    foreach (double cutoff in new[] { 0, 50, 75, 90, exact })
+                        AssertCutoff(exact, cut(query, choice, cutoff), cutoff);
+                }
+    }
+
+    [Fact]
+    public void DistanceApis_ApplyCutoff()
+    {
+        var random = new Random(31);
+        for (int i = 0; i < 400; i++)
+        {
+            string a = new string(Enumerable.Range(0, random.Next(0, 150)).Select(_ => (char)('a' + random.Next(5))).ToArray());
+            string b = new string(Enumerable.Range(0, random.Next(0, 150)).Select(_ => (char)('a' + random.Next(5))).ToArray());
+            foreach (var (ins, del, rep) in new[] { (1, 1, 1), (1, 1, 2), (2, 3, 4) })
+            {
+                int dist = Levenshtein.Distance(a, b, ins, del, rep);
+                int sim = Levenshtein.Similarity(a, b, ins, del, rep);
+                double nd = Levenshtein.NormalizedDistance(a, b, ins, del, rep);
+                double ns = Levenshtein.NormalizedSimilarity(a, b, ins, del, rep);
+                foreach (int cutoff in new[] { -1, 0, 1, 5, 20, dist - 1, dist, dist + 1, sim - 1, sim, sim + 1 })
+                {
+                    Assert.Equal(dist > cutoff ? cutoff + 1 : dist, Levenshtein.Distance(a, b, ins, del, rep, cutoff));
+                    Assert.Equal(dist > cutoff ? cutoff + 1 : dist, Levenshtein.Distance(a.AsSpan(), b.AsSpan(), ins, del, rep, cutoff));
+                    Assert.Equal(sim < cutoff ? 0 : sim, Levenshtein.Similarity(a, b, ins, del, rep, cutoff));
+                }
+                foreach (double cutoff in new[] { 0, 0.25, 0.5, 0.9, nd, ns })
+                {
+                    Assert.Equal(nd > cutoff ? 1 : nd, Levenshtein.NormalizedDistance(a, b, ins, del, rep, cutoff));
+                    Assert.Equal(ns < cutoff ? 0 : ns, Levenshtein.NormalizedSimilarity(a, b, ins, del, rep, cutoff));
+                }
+            }
+
+            ReadOnlySpan<char> sa = a.AsSpan(), sb = b.AsSpan();
+            int indel = Indel.Distance(sa, sb);
+            double indelNd = Indel.NormalizedDistance(sa, sb), indelNs = Indel.NormalizedSimilarity(sa, sb);
+            int lcsDist = LongestCommonSubsequence.Distance(sa, sb), lcsSim = LongestCommonSubsequence.Similarity(sa, sb);
+            double lcsNd = LongestCommonSubsequence.NormalizedDistance(sa, sb), lcsNs = LongestCommonSubsequence.NormalizedSimilarity(sa, sb);
+            foreach (int cutoff in new[] { -1, 0, 3, indel - 1, indel, indel + 1, lcsDist, lcsDist - 1, lcsSim, lcsSim + 1 })
+            {
+                Assert.Equal(indel > cutoff ? cutoff + 1 : indel, Indel.Distance(sa, sb, scoreCutoff: cutoff));
+                Assert.Equal(lcsDist > cutoff ? cutoff + 1 : lcsDist, LongestCommonSubsequence.Distance(sa, sb, scoreCutoff: cutoff));
+                Assert.Equal(lcsSim < cutoff ? 0 : lcsSim, LongestCommonSubsequence.Similarity(sa, sb, scoreCutoff: cutoff));
+            }
+            foreach (double cutoff in new[] { 0, 0.3, 0.7, indelNd, indelNs, lcsNd, lcsNs })
+            {
+                Assert.Equal(indelNd > cutoff ? 1 : indelNd, Indel.NormalizedDistance(sa, sb, scoreCutoff: cutoff));
+                Assert.Equal(indelNs < cutoff ? 0 : indelNs, Indel.NormalizedSimilarity(sa, sb, scoreCutoff: cutoff));
+                Assert.Equal(lcsNd > cutoff ? 1 : lcsNd, LongestCommonSubsequence.NormalizedDistance(sa, sb, scoreCutoff: cutoff));
+                Assert.Equal(lcsNs < cutoff ? 0 : lcsNs, LongestCommonSubsequence.NormalizedSimilarity(sa, sb, scoreCutoff: cutoff));
+            }
+        }
     }
 
     public static IEnumerable<object[]> Scorers() =>
@@ -199,7 +297,7 @@ public class ScoreCutoffTests
             AssertSame(e[i], a[i]);
     }
 
-    // Delegates without exposing the cutoff interface, so extraction scores every pair.
+    // Scores every pair in full and filters, so extraction gets no pruning.
     // RegressionTests instantiates every IRatioScorer through a parameterless constructor.
     public sealed class PlainScorer(IRatioScorer inner) : IRatioScorer
     {
@@ -207,11 +305,21 @@ public class ScoreCutoffTests
 
         public double Score(string input1, string input2) => inner.Score(input1, input2);
         public double Score(string input1, string input2, Func<string, string> preprocessor) => inner.Score(input1, input2, preprocessor);
+        public double Score(string input1, string input2, double scoreCutoff)
+        {
+            double score = inner.Score(input1, input2);
+            return score >= scoreCutoff ? score : 0;
+        }
     }
 
     private sealed class PlainCachedScorer(ICachedRatioScorer inner) : ICachedRatioScorer
     {
         public double Score(string input2) => inner.Score(input2);
+        public double Score(string input2, double scoreCutoff)
+        {
+            double score = inner.Score(input2);
+            return score >= scoreCutoff ? score : 0;
+        }
         public void Dispose() { }
     }
 }

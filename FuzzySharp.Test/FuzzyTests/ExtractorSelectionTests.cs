@@ -426,6 +426,11 @@ public class ExtractorSelectionTests
         {
             return Score(preprocessor(input1), preprocessor(input2));
         }
+        public double Score(string input1, string input2, double scoreCutoff)
+        {
+            var score = Score(input1, input2);
+            return score >= scoreCutoff ? score : 0;
+        }
     }
 
     private sealed class CachedMapScorer : ICachedRatioScorer
@@ -440,6 +445,12 @@ public class ExtractorSelectionTests
         public double Score(string input2)
         {
             return _scores.TryGetValue(input2, out var score) ? score : 0;
+        }
+
+        public double Score(string input2, double scoreCutoff)
+        {
+            var score = Score(input2);
+            return score >= scoreCutoff ? score : 0;
         }
 
         public void Dispose()

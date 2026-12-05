@@ -2,17 +2,19 @@
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 
-public sealed class DefaultRatioScorer : SimpleRatioScorerBase, IScoreCutoffScorer
+public sealed class DefaultRatioScorer : SimpleRatioScorerBase
 {
     protected override FuzzySharp.Scorer Scorer => DefaultRatioStrategy.Calculate;
 
     // The length difference bounds the Indel distance from below, so a pair
-    // whose length bound cannot exceed scoreBound needs no LCS computation.
-    double IScoreCutoffScorer.Score(string input1, string input2, double scoreBound)
+    // whose length bound is below the cutoff needs no LCS computation.
+    /// <inheritdoc/>
+    public override double Score(string input1, string input2, double scoreCutoff)
     {
         if (input1.Length == 0 || input2.Length == 0)
             return 0;
-        double upperBound = ScoreCutoff.IndelRatioUpperBound(input1.Length, input2.Length);
-        return upperBound <= scoreBound ? upperBound : DefaultRatioStrategy.Calculate(input1, input2);
+        if (ScoreCutoff.IndelRatioUpperBound(input1.Length, input2.Length) < scoreCutoff)
+            return 0;
+        return ScoreCutoff.Filter(DefaultRatioStrategy.Calculate(input1, input2), scoreCutoff);
     }
 }

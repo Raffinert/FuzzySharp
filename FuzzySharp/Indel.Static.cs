@@ -93,11 +93,13 @@ public sealed partial class Indel
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as <c>scoreCutoff + 1</c>.</param>
     /// <returns>The Indel distance between the two sequences.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Distance<T>(ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -105,9 +107,13 @@ public sealed partial class Indel
             processor(ref s2);
         }
 
+        // Unmatched elements of the longer sequence are deleted or inserted.
+        if (DistanceCutoff.Exceeds(Math.Abs(s1.Length - s2.Length), scoreCutoff))
+            return scoreCutoff.Value + 1;
+
         SequenceUtils.TrimCommonAffixAndSwapIfNeeded(ref s1, ref s2);
 
-        return DistanceImpl(s1, s2);
+        return DistanceCutoff.Distance(DistanceImpl(s1, s2), scoreCutoff);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -135,11 +141,13 @@ public sealed partial class Indel
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum normalized distance. A distance above it is returned as 1.</param>
     /// <returns>The normalized Indel distance between the two sequences.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double NormalizedDistance<T>(ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -149,7 +157,7 @@ public sealed partial class Indel
 
         SequenceUtils.TrimCommonAffixAndSwapIfNeeded(ref s1, ref s2);
 
-        return NormalizedDistanceImpl(s1, s2);
+        return DistanceCutoff.NormalizedDistance(NormalizedDistanceImpl(s1, s2), scoreCutoff);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -183,11 +191,13 @@ public sealed partial class Indel
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional minimum normalized similarity. A similarity below it is returned as 0.</param>
     /// <returns>The normalized Indel similarity between the two sequences.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double NormalizedSimilarity<T>(ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -195,7 +205,7 @@ public sealed partial class Indel
             processor(ref s2);
         }
 
-        return NormalizedSimilarityImpl(s1, s2);
+        return DistanceCutoff.NormalizedSimilarity(NormalizedSimilarityImpl(s1, s2), scoreCutoff);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

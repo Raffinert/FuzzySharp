@@ -4,24 +4,17 @@ using System.Runtime.CompilerServices;
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer;
 
 /// <summary>
-/// A scorer that may skip work for a pair whose score cannot exceed a bound.
-/// If the exact score is greater than <c>scoreBound</c>, the exact score is
-/// returned. Otherwise any value not greater than <c>scoreBound</c> may be
-/// returned. Extraction passes the score a candidate must beat.
+/// Helpers for score cutoffs. Public scorers take an inclusive cutoff (scores
+/// below it become 0). Extraction thinks in exclusive bounds (a candidate must
+/// beat a score), and <c>exact &gt; bound</c> holds exactly when
+/// <c>exact &gt;= NextUp(bound)</c>.
 /// </summary>
-internal interface IScoreCutoffScorer
-{
-    double Score(string input1, string input2, double scoreBound);
-}
-
-/// <inheritdoc cref="IScoreCutoffScorer"/>
-internal interface ICachedScoreCutoffScorer
-{
-    double Score(string input2, double scoreBound);
-}
-
 internal static class ScoreCutoff
 {
+    /// <summary>Returns <paramref name="score"/>, or 0 when it is below <paramref name="scoreCutoff"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double Filter(double score, double scoreCutoff) => score >= scoreCutoff ? score : 0;
+
     /// <summary>
     /// Bound for an inclusive cutoff: exact >= cutoff exactly when exact > NextDown(cutoff).
     /// </summary>
@@ -41,17 +34,32 @@ internal static class ScoreCutoff
 #endif
     }
 
+    internal static double NextUp(double value)
+    {
+#if NETCOREAPP3_0_OR_GREATER
+        return Math.BitIncrement(value);
+#else
+        if (double.IsNaN(value) || double.IsPositiveInfinity(value))
+            return value;
+        if (value == 0)
+            return double.Epsilon;
+        long bits = BitConverter.DoubleToInt64Bits(value);
+        return BitConverter.Int64BitsToDouble(value > 0 ? bits + 1 : bits - 1);
+#endif
+    }
+
+    /// <summary>
+    /// Scores so that any score above <paramref name="scoreBound"/> is exact;
+    /// other pairs may return any value not above the bound.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static double Score(IRatioScorer scorer, string input1, string input2, double scoreBound) =>
-        scorer is IScoreCutoffScorer cutoffScorer
-            ? cutoffScorer.Score(input1, input2, scoreBound)
-            : scorer.Score(input1, input2);
+        scorer.Score(input1, input2, NextUp(scoreBound));
 
+    /// <inheritdoc cref="Score(IRatioScorer, string, string, double)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static double Score(ICachedRatioScorer scorer, string input2, double scoreBound) =>
-        scorer is ICachedScoreCutoffScorer cutoffScorer
-            ? cutoffScorer.Score(input2, scoreBound)
-            : scorer.Score(input2);
+        scorer.Score(input2, NextUp(scoreBound));
 
     /// <summary>
     /// Upper bound of the Indel ratio for the given lengths, computed with the

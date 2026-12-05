@@ -1,6 +1,17 @@
 # Changelog
 
-## v6.0.5
+## v7.0.0
+
+*Score cutoffs in the public API*
+
+- **Breaking:** `IRatioScorer` and `ICachedRatioScorer` (and the generic `IRatioScorer<T>` / `ICachedRatioScorer<T>`) gain `Score(..., double scoreCutoff)`, which returns the exact score when it reaches the cutoff and 0 otherwise. `ScorerBase` and `ScorerBase<T>`/`CachedScorerBase<T>` implement it by scoring in full and filtering, so scorers derived from them need no change; classes that implement the interfaces directly must add it.
+- Built-in scorers use the cutoff to skip work: `WeightedRatio` (stateless and cached) skips partial/token parts or the whole pair by exact upper bounds, `Ratio` skips pairs by the length bound, and `PartialRatio` on patterns up to 64 units starts its window search from the cutoff. Other built-in scorers filter the full score for now.
+- Added `Fuzz.*(input1, input2, double scoreCutoff)` overloads for every ratio.
+- Restored `scoreCutoff` on the static `Levenshtein`, `Indel` and `LongestCommonSubsequence` distance and similarity methods, with RapidFuzz semantics: a distance above the cutoff returns `scoreCutoff + 1` (normalized: 1) and a similarity below it 0. The length difference is checked first, so pairs it rules out are not computed.
+- Extraction calls the new scorer method directly; the internal capability interfaces are gone.
+- `WeightedRatioScorer` is `sealed` (see the 6.0.5 notes below, which were not released separately).
+
+## v6.0.5 (unreleased, included in 7.0.0)
 
 - `ExtractOne`, `ExtractTop` and `ExtractAll`/`ExtractSorted` (sequential, parallel and cached) pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip partial and token scoring, or the whole pair, when exact upper bounds (the length bound of the Indel ratio and the scaled maximum of each component) cannot exceed it. Results, scores and tie order are unchanged; any score above the bound is exact. On 20,000 multi-word names, default `ExtractOne` became about 3 times faster, cached `ExtractOne` about 3.2 times, `ExtractTop(5)` about 1.3 times and `ExtractOne` with `Ratio` about 1.2 times. Custom scorers are scored in full as before.
 - **Breaking:** `WeightedRatioScorer` is now `sealed`, so the score-bound path cannot bypass an overridden `Score`. A public GitHub code search found no subclasses outside copies of the library; wrap the scorer instead of deriving from it.

@@ -21,6 +21,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="Ratio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double Ratio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<DefaultRatioScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Calculates a Levenshtein simple ratio between the strings.
     /// This indicates a measure of similarity
     /// </summary>
@@ -47,6 +57,16 @@ public static class Fuzz
     public static double PartialRatio(string input1, string input2)
     {
         return ScorerCache.Get<PartialRatioScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="PartialRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialRatioScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>
@@ -80,6 +100,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="TokenSortRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double TokenSortRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<TokenSortScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Find all alphanumeric tokens in the string and sort
     /// those tokens and then take ratio of resulting
     /// joined strings.
@@ -104,6 +134,16 @@ public static class Fuzz
     public static double PartialTokenSortRatio(string input1, string input2)
     {
         return ScorerCache.Get<PartialTokenSortScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="PartialTokenSortRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialTokenSortRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialTokenSortScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>
@@ -137,6 +177,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="TokenSetRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double TokenSetRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<TokenSetScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Splits the strings into tokens and computes intersections and remainders
     /// between the tokens of the two strings.A comparison string is then
     /// built up and is compared using the simple ratio algorithm.
@@ -163,6 +213,16 @@ public static class Fuzz
     public static double PartialTokenSetRatio(string input1, string input2)
     {
         return ScorerCache.Get<PartialTokenSetScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="PartialTokenSetRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialTokenSetRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialTokenSetScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>
@@ -195,6 +255,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="TokenDifferenceRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double TokenDifferenceRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<TokenDifferenceScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Splits the strings into tokens and computes the ratio on those tokens (not the individual chars,
     /// but the strings themselves)
     /// </summary>
@@ -217,6 +287,16 @@ public static class Fuzz
     public static double PartialTokenDifferenceRatio(string input1, string input2)
     {
         return ScorerCache.Get<PartialTokenDifferenceScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="PartialTokenDifferenceRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialTokenDifferenceRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialTokenDifferenceScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>
@@ -246,6 +326,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="TokenInitialismRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double TokenInitialismRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<TokenInitialismScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Splits longer string into tokens and takes the initialism and compares it to the shorter
     /// </summary>
     /// <param name="input1"></param>
@@ -266,6 +356,16 @@ public static class Fuzz
     public static double PartialTokenInitialismRatio(string input1, string input2)
     {
         return ScorerCache.Get<PartialTokenInitialismScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="PartialTokenInitialismRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialTokenInitialismRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialTokenInitialismScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>
@@ -296,6 +396,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="TokenAbbreviationRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double TokenAbbreviationRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<TokenAbbreviationScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Similarity ratio that attempts to determine whether one strings tokens are an abbreviation
     /// of the other strings tokens. One string must have all its characters in order in the other string
     /// to even be considered.
@@ -323,6 +433,16 @@ public static class Fuzz
     }
 
     /// <summary>
+    /// <see cref="PartialTokenAbbreviationRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double PartialTokenAbbreviationRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<PartialTokenAbbreviationScorer>().Score(input1, input2, scoreCutoff);
+    }
+
+    /// <summary>
     /// Similarity ratio that attempts to determine whether one strings tokens are an abbreviation
     /// of the other strings tokens. One string must have all its characters in order in the other string
     /// to even be considered.
@@ -347,6 +467,16 @@ public static class Fuzz
     public static double WeightedRatio(string input1, string input2)
     {
         return ScorerCache.Get<WeightedRatioScorer>().Score(input1, input2);
+    }
+
+    /// <summary>
+    /// <see cref="WeightedRatio(string, string)"/> with a score cutoff: returns 0 when the
+    /// score is below <paramref name="scoreCutoff"/>, and the exact score otherwise.
+    /// The scorer may skip work for pairs that cannot reach the cutoff.
+    /// </summary>
+    public static double WeightedRatio(string input1, string input2, double scoreCutoff)
+    {
+        return ScorerCache.Get<WeightedRatioScorer>().Score(input1, input2, scoreCutoff);
     }
 
     /// <summary>

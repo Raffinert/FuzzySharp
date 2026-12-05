@@ -4,7 +4,7 @@ using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
 
-public sealed class WeightedRatioScorer : ScorerBase, IScoreCutoffScorer
+public sealed class WeightedRatioScorer : ScorerBase
 {
     private const double UnbaseScale = .95;
     private const double PartialScale = .90;
@@ -15,8 +15,9 @@ public sealed class WeightedRatioScorer : ScorerBase, IScoreCutoffScorer
         return ScoreCore(input1, input2, double.NegativeInfinity);
     }
 
-    double IScoreCutoffScorer.Score(string input1, string input2, double scoreBound) =>
-        ScoreCore(input1, input2, scoreBound);
+    /// <inheritdoc/>
+    public override double Score(string input1, string input2, double scoreCutoff) =>
+        ScoreCutoff.Filter(ScoreCore(input1, input2, ScoreCutoff.InclusiveBound(scoreCutoff)), scoreCutoff);
 
     // The result is the maximum of the base ratio and of component scores that
     // cannot exceed their scaled maxima (100 * scale). A component is skipped

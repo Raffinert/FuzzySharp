@@ -21,11 +21,13 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum distance. A distance above it is returned as <c>scoreCutoff + 1</c>.</param>
     /// <returns>The LCS distance (max(len1, len2) - LCS length).</returns>
     public static int Distance<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -33,9 +35,13 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
+        // The LCS is at most the shorter length, so the distance is at least the difference.
+        if (DistanceCutoff.Exceeds(Math.Abs(s1.Length - s2.Length), scoreCutoff))
+            return scoreCutoff.Value + 1;
+
         using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return DistanceImpl(oneOff.Vector, s2);
+        return DistanceCutoff.Distance(DistanceImpl(oneOff.Vector, s2), scoreCutoff);
     }
 
     private static int DistanceImpl<T>(IPatternMatchVector<T> s1Vector,
@@ -202,15 +208,17 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional maximum normalized distance. A distance above it is returned as 1.</param>
     /// <returns>Normalized distance (0 = identical, 1 = completely different).</returns>
     public static double NormalizedDistance<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
         if ((s1.IsEmpty && !s2.IsEmpty) || (!s1.IsEmpty && s2.IsEmpty))
         {
-            return 1;
+            return DistanceCutoff.NormalizedDistance(1, scoreCutoff);
         }
 
         if (processor != null)
@@ -220,12 +228,12 @@ public sealed partial class LongestCommonSubsequence
         }
 
         if (s1.IsEmpty || s2.IsEmpty)
-            return 0.0;
+            return DistanceCutoff.NormalizedDistance(0.0, scoreCutoff);
 
         int maximum = Math.Max(s1.Length, s2.Length);
         double normDist = Distance(s1, s2) / (double)maximum;
 
-        return normDist;
+        return DistanceCutoff.NormalizedDistance(normDist, scoreCutoff);
     }
 
     /// <summary>
@@ -235,16 +243,18 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional minimum normalized similarity. A similarity below it is returned as 0.</param>
     /// <returns>Normalized similarity (1 = identical, 0 = completely different).</returns>
     public static double NormalizedSimilarity<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        double? scoreCutoff = null) where T : IEquatable<T>
     {
 
         if (s1.IsEmpty || s2.IsEmpty)
         {
-            return 0;
+            return DistanceCutoff.NormalizedSimilarity(0, scoreCutoff);
         }
 
         if (processor != null)
@@ -255,7 +265,7 @@ public sealed partial class LongestCommonSubsequence
 
         double normSim = 1.0 - NormalizedDistance(s1, s2);
 
-        return normSim;
+        return DistanceCutoff.NormalizedSimilarity(normSim, scoreCutoff);
     }
 
     /// <summary>
@@ -283,11 +293,13 @@ public sealed partial class LongestCommonSubsequence
     /// <param name="s1">First sequence.</param>
     /// <param name="s2">Second sequence.</param>
     /// <param name="processor">Optional preprocessor for normalization.</param>
+    /// <param name="scoreCutoff">Optional minimum similarity. A similarity below it is returned as 0.</param>
     /// <returns>The length of the LCS.</returns>
     public static int Similarity<T>(
         ReadOnlySpan<T> s1,
         ReadOnlySpan<T> s2,
-        Processor<T> processor = null) where T : IEquatable<T>
+        Processor<T> processor = null,
+        int? scoreCutoff = null) where T : IEquatable<T>
     {
         if (processor != null)
         {
@@ -295,9 +307,12 @@ public sealed partial class LongestCommonSubsequence
             processor(ref s2);
         }
 
+        if (scoreCutoff.HasValue && Math.Min(s1.Length, s2.Length) < scoreCutoff.Value)
+            return 0;
+
         using var oneOff = PatternMatchVector.CreateOneOff(s1);
 
-        return SimilarityImpl(oneOff.Vector, s2);
+        return DistanceCutoff.Similarity(SimilarityImpl(oneOff.Vector, s2), scoreCutoff);
     }
 
     internal static int SimilarityImpl<T>(IPatternMatchVector<T> s1Vector,
