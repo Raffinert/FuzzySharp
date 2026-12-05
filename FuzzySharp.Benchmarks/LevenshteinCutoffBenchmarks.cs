@@ -1,4 +1,4 @@
-#if FUZZYSHARP_PERFORMANCE_BASELINE
+﻿#if FUZZYSHARP_PERFORMANCE_BASELINE
 extern alias baseline;
 using Baseline = baseline::Raffinert.FuzzySharp;
 #endif
@@ -7,21 +7,22 @@ using BenchmarkDotNet.Attributes;
 namespace Raffinert.FuzzySharp.Benchmarks;
 
 /// <summary>
-/// Levenshtein distance with a small cutoff (k = 5 or 20, so the band of
-/// 2k + 1 cells fits one 64-bit word) on texts longer than one word. Each
+/// Levenshtein distance with a small cutoff: k up to 3 runs mbleven (every
+/// edit script within k), k up to 31 on texts longer than one word runs the
+/// small band (2k + 1 cells in one 64-bit word). Each
 /// invocation scores 20 pairs: half a text and a copy with about k/2 edits,
 /// half two unrelated texts of equal length. Run with
 /// -p:FuzzySharpPerformanceBaseline=... (see README) to add Before.
 /// </summary>
 [MemoryDiagnoser]
-public class SmallBandLevenshteinBenchmarks
+public class LevenshteinCutoffBenchmarks
 {
     private const int Pairs = 20;
 
-    [Params(100, 500, 3000)]
+    [Params(10, 100, 500, 3000)]
     public int Length { get; set; }
 
-    [Params(5, 20)]
+    [Params(1, 3, 5, 20)]
     public int Cutoff { get; set; }
 
     private string[] _left = null!;

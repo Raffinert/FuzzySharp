@@ -1,4 +1,5 @@
-﻿using Raffinert.FuzzySharp.Utils;
+﻿using System.Collections.Generic;
+using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Linq;
 using Xunit;
@@ -100,6 +101,33 @@ public class BandedLevenshteinTests
         }
 
         Assert.True(smallBand > 20000, $"only {smallBand} cases ran the small band");
+    }
+
+    [Fact]
+    public void MbLeven_MatchesFullDistance_ForCutoffsUpTo3()
+    {
+        // Every pair of strings over {a, b, c} up to 6 long, plus random longer pairs.
+        var words = new List<string> { "" };
+        for (int length = 1; length <= 6; length++)
+            words.AddRange(words.Where(w => w.Length == length - 1).SelectMany(w => new[] { w + "a", w + "b", w + "c" }).ToList());
+        var random = new Random(101);
+        var pairs = Enumerable.Range(0, 200000).Select(_ => (words[random.Next(words.Count)], words[random.Next(words.Count)])).ToList();
+        for (int i = 0; i < 5000; i++)
+        {
+            string a = new(Enumerable.Range(0, random.Next(1, 300)).Select(_ => (char)('a' + random.Next(26))).ToArray());
+            pairs.Add((a, Edited(random, a, random.Next(6), 26)));
+        }
+
+        foreach (var (a, b) in pairs)
+        {
+            int full = Levenshtein.Distance(a, b);
+            for (int k = 0; k <= 3; k++)
+            {
+                int expected = full <= k ? full : k + 1;
+                Assert.Equal(expected, Levenshtein.Distance(a, b, scoreCutoff: k));
+                Assert.Equal(expected, Levenshtein.Distance<int>(a.Select(c => (int)c).ToArray(), b.Select(c => (int)c).ToArray(), scoreCutoff: k));
+            }
+        }
     }
 
     [Fact]

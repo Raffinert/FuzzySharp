@@ -92,6 +92,12 @@ public sealed partial class Levenshtein
             return GenericDistance(source, target, insertCost, deleteCost, replaceCost);
         }
 
+        // A cutoff of at most 3 leaves few edit scripts for the trimmed inputs: try them all.
+        if (replaceCost == 1 && maxDistance >= 0 && maxDistance <= 3)
+        {
+            return MbLeven(source, target, maxDistance);
+        }
+
         // A short char pattern (the shorter input after the swap) keeps its masks
         // on the stack instead of building a pattern vector for one comparison.
         // A cutoff whose band fits one word goes to the small-band kernel instead.
@@ -830,6 +836,70 @@ public sealed partial class Levenshtein
                 hnIn = hnOut;
             }
         }
+    }
+
+    // mbleven (as in RapidFuzz's levenshtein_mbleven2018): for each cutoff and
+    // length difference, the edit scripts that can stay within the cutoff.
+    // Each script is read two bits at a time at every mismatch: bit 0 advances
+    // the longer input (deletion), bit 1 the shorter (insertion), both a
+    // substitution.
+    private static readonly byte[][] MbLevenScripts =
+    {
+        // cutoff 2: length difference 0, 1, 2
+        new byte[] { 0x0F, 0x09, 0x06 },
+        new byte[] { 0x0D, 0x07 },
+        new byte[] { 0x05 },
+        // cutoff 3: length difference 0, 1, 2, 3
+        new byte[] { 0x3F, 0x27, 0x2D, 0x39, 0x36, 0x1E, 0x1B },
+        new byte[] { 0x3D, 0x37, 0x1F, 0x25, 0x19, 0x16 },
+        new byte[] { 0x35, 0x1D, 0x17 },
+        new byte[] { 0x15 },
+    };
+
+    /// <summary>
+    /// Uniform Levenshtein distance of inputs without a common prefix or
+    /// suffix when it is at most <paramref name="maxDistance"/> (0 to 3),
+    /// otherwise <paramref name="maxDistance"/> + 1.
+    /// </summary>
+    internal static int MbLeven<T>(ReadOnlySpan<T> s1, ReadOnlySpan<T> s2, int maxDistance) where T : IEquatable<T>
+    {
+        if (s1.Length < s2.Length)
+        {
+            var swap = s1;
+            s1 = s2;
+            s2 = swap;
+        }
+        int len1 = s1.Length, len2 = s2.Length;
+        int lengthDifference = len1 - len2;
+        if (len2 == 0) return len1 <= maxDistance ? len1 : maxDistance + 1;
+        if (lengthDifference > maxDistance) return maxDistance + 1;
+        // Both inputs are non-empty and differ at both ends.
+        if (maxDistance == 0) return 1;
+        if (maxDistance == 1) return lengthDifference == 0 && len1 == 1 ? 1 : 2;
+
+        byte[] scripts = MbLevenScripts[maxDistance == 2 ? lengthDifference : 3 + lengthDifference];
+        int best = maxDistance + 1;
+        foreach (byte script in scripts)
+        {
+            int ops = script, i = 0, j = 0, distance = 0;
+            while (i < len1 && j < len2)
+            {
+                if (s1[i].Equals(s2[j]))
+                {
+                    i++;
+                    j++;
+                    continue;
+                }
+                distance++;
+                if (ops == 0) break;
+                if ((ops & 1) != 0) i++;
+                if ((ops & 2) != 0) j++;
+                ops >>= 2;
+            }
+            distance += len1 - i + len2 - j;
+            if (distance < best) best = distance;
+        }
+        return best <= maxDistance ? best : maxDistance + 1;
     }
 
     /// <summary>
