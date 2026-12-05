@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Threading;
@@ -33,11 +33,11 @@ internal static class CdistExecutor
             throw new ArgumentOutOfRangeException(nameof(maxDegreeOfParallelism), maxDegreeOfParallelism,
                 "Use -1 for all cores or a positive number of workers.");
 
-        var q = new string[queries.Count];
-        for (int i = 0; i < q.Length; i++) q[i] = processor(queries[i] ?? throw new ArgumentException("Queries must not contain null.", nameof(queries)));
-        var c = new string[choices.Count];
-        for (int j = 0; j < c.Length; j++) c[j] = processor(choices[j] ?? throw new ArgumentException("Choices must not contain null.", nameof(choices)));
+        cancellationToken.ThrowIfCancellationRequested();
+        var q = Preprocess(queries, processor, nameof(queries), cancellationToken);
+        var c = Preprocess(choices, processor, nameof(choices), cancellationToken);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var result = new double[q.Length, c.Length];
         if (q.Length == 0 || c.Length == 0) return result;
 
@@ -62,7 +62,10 @@ internal static class CdistExecutor
             {
                 using var cached = new CachedDefaultRatioScorer(q[i]);
                 for (int j = 0; j < c.Length; j++)
+                {
+                    if ((j & CheckMask) == 0) cancellationToken.ThrowIfCancellationRequested();
                     result[i, j] = cached.Score(c[j], cutoff);
+                }
             });
             return result;
         }
@@ -73,7 +76,10 @@ internal static class CdistExecutor
             {
                 using var cached = new CachedWeightedRatioScorer(q[i]);
                 for (int j = 0; j < c.Length; j++)
+                {
+                    if ((j & CheckMask) == 0) cancellationToken.ThrowIfCancellationRequested();
                     result[i, j] = cached.Score(c[j], cutoff);
+                }
             });
             return result;
         }
@@ -81,8 +87,26 @@ internal static class CdistExecutor
         ForEachQuery(Indices(q.Length), parallel, options, i =>
         {
             for (int j = 0; j < c.Length; j++)
+            {
+                if ((j & CheckMask) == 0) cancellationToken.ThrowIfCancellationRequested();
                 result[i, j] = scorer.Score(q[i], c[j], cutoff);
+            }
         });
+        return result;
+    }
+
+    // The token is checked every 256 choices (and before each allocation).
+    private const int CheckMask = 255;
+
+    private static string[] Preprocess(IReadOnlyList<string> values, Func<string, string> processor, string name,
+        CancellationToken cancellationToken)
+    {
+        var result = new string[values.Count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            if ((i & CheckMask) == 0) cancellationToken.ThrowIfCancellationRequested();
+            result[i] = processor(values[i] ?? throw new ArgumentException("The list must not contain null.", name));
+        }
         return result;
     }
 
@@ -127,40 +151,55 @@ internal static class CdistExecutor
             else remaining.Add(i);
         }
 
-        var groups = new List<Action<int, int>>();
-        AddGroups<ushort>(by16, q, c, cutoff, result, groups);
-        AddGroups<uint>(by32, q, c, cutoff, result, groups);
-        AddGroups<ulong>(by64, q, c, cutoff, result, groups);
-        if (groups.Count == 0) return;
+        // Groups are built a batch at a time, so mask tables (8 KB or more
+        // each) for many queries are never all alive at once.
+        var factories = new List<Func<ILaneGroup>>();
+        AddGroups<ushort>(by16, q, factories);
+        AddGroups<uint>(by32, q, factories);
+        AddGroups<ulong>(by64, q, factories);
 
-        // Ranges of choices; each range runs every group, so a group's mask
-        // table stays in cache across its choices.
-        if (!parallel || c.Length < 256)
+        var token = options.CancellationToken;
+        for (int start = 0; start < factories.Count; start += GroupsPerBatch)
         {
-            options.CancellationToken.ThrowIfCancellationRequested();
-            foreach (var group in groups) group(0, c.Length);
-            return;
-        }
+            token.ThrowIfCancellationRequested();
+            var batch = new ILaneGroup[Math.Min(GroupsPerBatch, factories.Count - start)];
+            for (int g = 0; g < batch.Length; g++) batch[g] = factories[start + g]();
 
-        Parallel.ForEach(Partitioner.Create(0, c.Length, Math.Max(64, c.Length / (4 * Environment.ProcessorCount))),
-            options, range =>
+            // Ranges of choices; each range runs every group of the batch, so a
+            // group's mask table stays in cache across its choices.
+            if (!parallel || c.Length < 256)
             {
-                foreach (var group in groups) group(range.Item1, range.Item2);
-            });
+                foreach (var group in batch) group.Score(c, 0, c.Length, cutoff, result, token);
+                continue;
+            }
+
+            Parallel.ForEach(Partitioner.Create(0, c.Length, Math.Max(64, c.Length / (4 * Environment.ProcessorCount))),
+                options, range =>
+                {
+                    foreach (var group in batch) group.Score(c, range.Item1, range.Item2, cutoff, result, token);
+                });
+        }
     }
 
-    private static void AddGroups<T>(List<int> rows, string[] q, string[] c, double cutoff, double[,] result,
-        List<Action<int, int>> groups) where T : unmanaged, IBinaryInteger<T>
+    private const int GroupsPerBatch = 64;
+
+    private interface ILaneGroup
+    {
+        void Score(string[] choices, int from, int to, double cutoff, double[,] result, CancellationToken token);
+    }
+
+    private static void AddGroups<T>(List<int> rows, string[] q, List<Func<ILaneGroup>> factories)
+        where T : unmanaged, IBinaryInteger<T>
     {
         int lanes = Vector256<T>.Count;
         for (int start = 0; start < rows.Count; start += lanes)
         {
-            var group = new LaneGroup<T>(q, rows.GetRange(start, Math.Min(lanes, rows.Count - start)));
-            groups.Add((from, to) => group.Score(c, from, to, cutoff, result));
+            var groupRows = rows.GetRange(start, Math.Min(lanes, rows.Count - start));
+            factories.Add(() => new LaneGroup<T>(q, groupRows));
         }
     }
 
-    private sealed class LaneGroup<T> where T : unmanaged, IBinaryInteger<T>
+    private sealed class LaneGroup<T> : ILaneGroup where T : unmanaged, IBinaryInteger<T>
     {
         private readonly int[] _rows;
         private readonly int[] _lengths;
@@ -177,8 +216,12 @@ internal static class CdistExecutor
             _lengthMasks = new T[_lanes];
             _otherRows = new Dictionary<char, int>();
             int bits = Vector256<T>.Count == 16 ? 16 : Vector256<T>.Count == 8 ? 32 : 64;
-            var other = new List<T>();
-            var masks = new T[256 * _lanes];
+            // Characters above Latin-1 get rows after the 256 dense ones.
+            for (int k = 0; k < _rows.Length; k++)
+                foreach (char ch in q[_rows[k]])
+                    if (ch > 255 && !_otherRows.ContainsKey(ch))
+                        _otherRows.Add(ch, 256 + _otherRows.Count);
+            var masks = new T[(256 + _otherRows.Count) * _lanes];
             for (int k = 0; k < _rows.Length; k++)
             {
                 string query = q[_rows[k]];
@@ -187,32 +230,20 @@ internal static class CdistExecutor
                 for (int i = 0; i < query.Length; i++)
                 {
                     char ch = query[i];
-                    T bit = T.One << i;
-                    if (ch <= 255)
-                    {
-                        masks[ch * _lanes + k] |= bit;
-                        continue;
-                    }
-                    if (!_otherRows.TryGetValue(ch, out int row))
-                    {
-                        row = 256 + _otherRows.Count;
-                        _otherRows.Add(ch, row);
-                        for (int l = 0; l < _lanes; l++) other.Add(T.Zero);
-                    }
-                    other[(row - 256) * _lanes + k] |= bit;
+                    int row = ch <= 255 ? ch : _otherRows[ch];
+                    masks[row * _lanes + k] |= T.One << i;
                 }
             }
-            _masks = new T[masks.Length + other.Count];
-            masks.CopyTo(_masks, 0);
-            other.CopyTo(_masks, masks.Length);
+            _masks = masks;
         }
 
-        internal void Score(string[] choices, int from, int to, double cutoff, double[,] result)
+        public void Score(string[] choices, int from, int to, double cutoff, double[,] result, CancellationToken token)
         {
             Span<T> lcsBits = stackalloc T[_lanes];
             T[] masks = _masks;
             for (int j = from; j < to; j++)
             {
+                if ((j & CheckMask) == 0) token.ThrowIfCancellationRequested();
                 string text = choices[j];
                 if (text.Length == 0) continue;
                 var s = Vector256<T>.AllBitsSet;

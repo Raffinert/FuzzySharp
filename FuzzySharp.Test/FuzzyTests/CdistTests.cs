@@ -87,4 +87,43 @@ public class CdistTests
         cts.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() => Process.Cdist(q, c, scorer: new WeightedRatioScorer(), maxDegreeOfParallelism: -1, cancellationToken: cts.Token));
     }
+
+    private sealed class CancellingScorer(CancellationTokenSource source, int after) : ScorerBase
+    {
+        private int _calls;
+        // RegressionTests creates every IRatioScorer through a parameterless constructor.
+        public CancellingScorer() : this(new CancellationTokenSource(), int.MaxValue) { }
+        public override double Score(string input1, string input2)
+        {
+            if (Interlocked.Increment(ref _calls) == after) source.Cancel();
+            return 0;
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void Cancellation_StopsInsideTheChoiceLoop(int workers)
+    {
+        // One query against many choices: the token must be checked per choice, not per query.
+        var choices = Enumerable.Range(0, 200_000).Select(i => "choice " + i).ToArray();
+        using var cts = new CancellationTokenSource();
+        var scorer = new CancellingScorer(cts, after: 1000);
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            Process.Cdist(new[] { "query" }, choices, scorer: scorer, maxDegreeOfParallelism: workers, cancellationToken: cts.Token));
+    }
+
+    [Fact]
+    public void Cancellation_InTheSimdPath()
+    {
+        var (q, _) = Data(73, 64, 0);
+        var choices = Enumerable.Range(0, 300_000).Select(i => "choice " + i).ToArray();
+        using var cts = new CancellationTokenSource();
+        cts.CancelAfter(20);
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+        {
+            for (int i = 0; i < 50; i++)
+                Process.Cdist(q, choices, cancellationToken: cts.Token);
+        });
+    }
 }

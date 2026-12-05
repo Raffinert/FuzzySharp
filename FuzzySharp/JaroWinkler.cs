@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Utils;
+﻿using Raffinert.FuzzySharp.Utils;
 using System;
 
 namespace Raffinert.FuzzySharp;
@@ -79,23 +79,8 @@ public static class JaroWinkler
         int prefix = 0;
         while (prefix < maxPrefix && s1[prefix].Equals(s2[prefix])) prefix++;
 
-        // The boost is increasing in the Jaro score, so a Jaro cutoff can be
-        // derived; it is only a filter, and the final check below is exact.
-        double jaroCutoff = scoreCutoff;
-        if (jaroCutoff > 0.7)
-        {
-            double prefixSim = prefix * prefixWeight;
-            jaroCutoff = prefixSim >= 1.0 ? 0.7 : Math.Max(0.7, (prefixSim - jaroCutoff) / (prefixSim - 1.0));
-            // Rounding in the inversion must not filter a pair that reaches the cutoff.
-            jaroCutoff = Math.Max(0.7, jaroCutoff - 1e-12);
-        }
-
-        double sim = Jaro.SimilarityCore(s1, s2, jaroCutoff);
-        if (sim > 0.7)
-        {
-            sim += prefix * prefixWeight * (1.0 - sim);
-            sim = Math.Min(sim, 1.0);
-        }
+        double boost = prefix * prefixWeight;
+        double sim = Jaro.Boost(Jaro.SimilarityCore(s1, s2, scoreCutoff, winklerBoost: boost), boost);
         return sim >= scoreCutoff ? sim : 0;
     }
 }

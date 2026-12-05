@@ -93,6 +93,31 @@ public class RapidFuzzMetricsTests
     }
 
     [Fact]
+    public void JaroWinkler_ExactCutoff_MustPreserveScore()
+    {
+        // Inverting the boost near prefix weight 1 used to overshoot the Jaro score.
+        const double weight = 0.249999;
+        var score = JaroWinkler.Similarity("abcde", "abcdf", weight);
+        Assert.Equal(score, JaroWinkler.Similarity("abcde", "abcdf", weight, score));
+    }
+
+    [Fact]
+    public void JaroWinkler_CutoffAtTheScore_KeepsIt_ForAllPrefixWeights()
+    {
+        var random = new Random(57);
+        double[] weights = [0, 0.05, 0.1, 0.2, 0.24, 0.249999, 0.25];
+        for (int i = 0; i < 6000; i++)
+        {
+            string a = RandomString(random, new[] { 6, 12, 40, 90 }[random.Next(4)], new[] { 2, 4, 26 }[random.Next(3)]);
+            string b = random.Next(2) == 0 ? Mutate(random, a) : RandomString(random, 20, 4);
+            double w = weights[random.Next(weights.Length)];
+            double jw = JaroWinkler.Similarity(a, b, w);
+            foreach (double c in new[] { NextDown(jw), jw, NextUp(jw) })
+                Assert.Equal(jw >= c ? jw : 0, JaroWinkler.Similarity(a, b, w, c));
+        }
+    }
+
+    [Fact]
     public void JaroWinkler_ValidatesPrefixWeight()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => JaroWinkler.Similarity("a", "b", prefixWeight: 0.3));

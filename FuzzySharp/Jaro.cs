@@ -1,4 +1,4 @@
-using Raffinert.FuzzySharp.Utils;
+﻿using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Buffers;
 
@@ -73,17 +73,21 @@ public static class Jaro
     }
 
     /// <summary>
-    /// Jaro similarity, or 0 when it is below <paramref name="scoreCutoff"/>.
+    /// Jaro similarity, or 0 when it cannot reach <paramref name="scoreCutoff"/>.
     /// Pairs whose length or match count already bounds the score below the
-    /// cutoff skip the rest. <paramref name="forceScan"/> is for tests.
+    /// cutoff skip the rest. With <paramref name="winklerBoost"/> (prefix length
+    /// times prefix weight) the cutoff applies to the Jaro-Winkler score: each
+    /// Jaro bound is boosted forward and compared with a small margin, instead
+    /// of inverting the boost, whose division by (1 - boost) magnifies rounding.
+    /// The caller makes the exact final comparison. <paramref name="forceScan"/> is for tests.
     /// </summary>
     internal static double SimilarityCore<T>(ReadOnlySpan<T> p, ReadOnlySpan<T> t, double scoreCutoff,
-        bool forceScan = false) where T : IEquatable<T>
+        bool forceScan = false, double winklerBoost = 0) where T : IEquatable<T>
     {
         int pLen = p.Length, tLen = t.Length;
         if (scoreCutoff > 1.0) return 0;
         if (pLen == 0 && tLen == 0) return 1.0;
-        if (!LengthFilter(pLen, tLen, scoreCutoff)) return 0;
+        if (!LengthFilter(pLen, tLen, scoreCutoff, winklerBoost)) return 0;
         if (pLen == 1 && tLen == 1) return p[0].Equals(t[0]) ? 1.0 : 0.0;
 
         // Elements beyond the other length plus the window can never match.
@@ -111,12 +115,27 @@ public static class Jaro
                 ? FlagWord(p, t, bound, out transpositions)
                 : FlagScan(p, t, bound, out transpositions);
             common += flagged;
-            if (!CommonCharFilter(pLen, tLen, common, scoreCutoff)) return 0;
+            if (!CommonCharFilter(pLen, tLen, common, scoreCutoff, winklerBoost)) return 0;
         }
 
         double sim = Calculate(pLen, tLen, common, transpositions);
-        return sim >= scoreCutoff ? sim : 0;
+        return Reaches(sim, scoreCutoff, winklerBoost) ? sim : 0;
     }
+
+    /// <summary>The Jaro-Winkler boost, as RapidFuzz applies it.</summary>
+    internal static double Boost(double jaro, double winklerBoost)
+    {
+        if (jaro <= 0.7) return jaro;
+        return Math.Min(jaro + winklerBoost * (1.0 - jaro), 1.0);
+    }
+
+    // Without a boost the comparison is exact. With one, a Jaro value is a
+    // bound (or the score) whose boosted value can differ from the caller's
+    // by a few units in the last place; 1e-9 covers that by far.
+    private static bool Reaches(double jaroBound, double scoreCutoff, double winklerBoost) =>
+        winklerBoost == 0
+            ? jaroBound >= scoreCutoff
+            : Boost(jaroBound, winklerBoost) >= scoreCutoff - 1e-9;
 
     private static double Calculate(int pLen, int tLen, int common, int transpositions)
     {
@@ -129,20 +148,20 @@ public static class Jaro
     }
 
     // Upper bound with every character of the shorter sequence matching in order.
-    private static bool LengthFilter(int pLen, int tLen, double scoreCutoff)
+    private static bool LengthFilter(int pLen, int tLen, double scoreCutoff, double winklerBoost)
     {
         if (tLen == 0 || pLen == 0) return false;
         double minLen = Math.Min(pLen, tLen);
         double sim = minLen / pLen + minLen / tLen + 1.0;
-        return sim / 3.0 >= scoreCutoff;
+        return Reaches(sim / 3.0, scoreCutoff, winklerBoost);
     }
 
     // Upper bound with the found matches and no transpositions.
-    private static bool CommonCharFilter(int pLen, int tLen, int common, double scoreCutoff)
+    private static bool CommonCharFilter(int pLen, int tLen, int common, double scoreCutoff, double winklerBoost)
     {
         if (common == 0) return false;
         double sim = common / (double)pLen + common / (double)tLen + 1.0;
-        return sim / 3.0 >= scoreCutoff;
+        return Reaches(sim / 3.0, scoreCutoff, winklerBoost);
     }
 
     // Both inputs up to 64 elements: each element of t takes the first free
