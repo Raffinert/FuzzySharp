@@ -1106,8 +1106,6 @@ public sealed partial class Levenshtein
             VN[b] = 0UL;
         }
 
-        var scoreShift = (m - 1) & 63;
-        var dist = m;
 
         for (var i = 0; i < target.Length; i++)
         {
@@ -1118,8 +1116,6 @@ public sealed partial class Levenshtein
             var carry = 0UL;
             var carryHP = 1UL;
             var carryHN = 0UL;
-            var hpLast = 0UL;
-            var hnLast = 0UL;
             for (var b = 0; b < blocks; b++)
             {
                 var pm = PMitem[b];
@@ -1140,10 +1136,6 @@ public sealed partial class Levenshtein
                 var hp = vn | ~(d0 | vp);
                 var hn = d0 & vp;
 
-                // Branch-free: the sign of the update depends on the data.
-                hpLast = hp;
-                hnLast = hn;
-
                 var hpHigh = hp >> 63;
                 var hnHigh = hn >> 63;
 
@@ -1157,10 +1149,17 @@ public sealed partial class Levenshtein
                 carryHN = hnHigh;
             }
 
-            dist += (int)((hpLast >> scoreShift) & 1) - (int)((hnLast >> scoreShift) & 1);
         }
 
-        return dist;
+        int delta = 0;
+        int tail = m & 63;
+        ulong lastMask = tail == 0 ? ulong.MaxValue : (1UL << tail) - 1;
+        for (int b = 0; b < blocks; b++)
+        {
+            ulong mask = b == blocks - 1 ? lastMask : ulong.MaxValue;
+            delta += Polyfill.PopCount(VP[b] & mask) - Polyfill.PopCount(VN[b] & mask);
+        }
+        return target.Length + delta;
     }
 
     private static int DistanceSingleULong<T>(IPatternMatchVector<T> sourceVector, ReadOnlySpan<T> target) where T : IEquatable<T>
@@ -1171,8 +1170,7 @@ public sealed partial class Levenshtein
         // initial bitmask: lower m bits set
         var VP = m < 64 ? (1UL << m) - 1 : ulong.MaxValue;
         ulong VN = 0;
-        var scoreShift = m - 1;
-        var dist = m;
+        ulong tailMask = VP;
 
         for (var i = 0; i < target.Length; i++)
         {
@@ -1185,9 +1183,6 @@ public sealed partial class Levenshtein
             var HP = VN | ~(D0 | VP);
             var HN = D0 & VP;
 
-            // Branch-free: the sign of the update depends on the data.
-            dist += (int)((HP >> scoreShift) & 1) - (int)((HN >> scoreShift) & 1);
-
             // shift in
             HP = (HP << 1) | 1;
             HN <<= 1;
@@ -1195,6 +1190,6 @@ public sealed partial class Levenshtein
             VN = HP & D0;
         }
 
-        return dist;
+        return target.Length + (Polyfill.PopCount(VP & tailMask) - Polyfill.PopCount(VN & tailMask));
     }
 }

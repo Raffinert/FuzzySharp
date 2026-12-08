@@ -4,44 +4,46 @@ using System.Runtime.CompilerServices;
 namespace Raffinert.FuzzySharp.Utils;
 
 /// <summary>
-/// Myers/Hyyrö state for a pattern of 1–64 symbols. The score update is
-/// branch-free: its sign depends on the data and mispredicts on varying pairs.
+/// Myers/Hyyrö state for a pattern of 1–64 symbols. The exact score is
+/// recovered from the final vertical differences, without a score accumulator.
 /// </summary>
 internal struct MyersWord
 {
     private ulong _vp, _vn;
-    private readonly int _shift;
+    private readonly ulong _tailMask;
 
     public MyersWord(int length)
     {
         _vp = length == 64 ? ulong.MaxValue : (1UL << length) - 1;
         _vn = 0;
-        _shift = length - 1;
+        _tailMask = _vp;
     }
 
-    /// <summary>Advances one text symbol with its match mask; returns the score change.</summary>
+    /// <summary>Advances one text symbol with its match mask.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Step(ulong pm)
+    public void Step(ulong pm)
     {
         ulong vp = _vp, vn = _vn;
         ulong x = pm | vn;
         ulong d0 = (((x & vp) + vp) ^ vp) | x;
         ulong hp = vn | ~(d0 | vp);
         ulong hn = d0 & vp;
-        int delta = (int)((hp >> _shift) & 1) - (int)((hn >> _shift) & 1);
         hp = (hp << 1) | 1;
         hn <<= 1;
         _vp = hn | ~(d0 | hp);
         _vn = hp & d0;
-        return delta;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int GetDistance(int textLength) => textLength +
+        (Polyfill.PopCount(_vp & _tailMask) - Polyfill.PopCount(_vn & _tailMask));
 }
 
 /// <summary>Myers/Hyyrö state for a pattern of 65–128 symbols, both words in registers.</summary>
 internal struct MyersTwoWords
 {
     private ulong _vp0, _vn0, _vp1, _vn1;
-    private readonly int _shift;
+    private readonly ulong _tailMask;
 
     public MyersTwoWords(int length)
     {
@@ -49,11 +51,11 @@ internal struct MyersTwoWords
         _vn0 = 0;
         _vp1 = length == 128 ? ulong.MaxValue : (1UL << (length - 64)) - 1;
         _vn1 = 0;
-        _shift = length - 65;
+        _tailMask = _vp1;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Step(ulong pm0, ulong pm1)
+    public void Step(ulong pm0, ulong pm1)
     {
         ulong vp0 = _vp0, vn0 = _vn0, vp1 = _vp1, vn1 = _vn1;
 
@@ -71,7 +73,6 @@ internal struct MyersTwoWords
         ulong d01 = (sum1 ^ vp1) | x1;
         ulong hp1 = vn1 | ~(d01 | vp1);
         ulong hn1 = d01 & vp1;
-        int delta = (int)((hp1 >> _shift) & 1) - (int)((hn1 >> _shift) & 1);
 
         // Word 0's outgoing bits shift into word 1.
         ulong hp1In = (hp1 << 1) | (hp0 >> 63);
@@ -82,8 +83,12 @@ internal struct MyersTwoWords
         _vn0 = hp0 & d00;
         _vp1 = hn1In | ~(d01 | hp1In);
         _vn1 = hp1In & d01;
-        return delta;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int GetDistance(int textLength) => textLength +
+        (Polyfill.PopCount(_vp0) - Polyfill.PopCount(_vn0) +
+         Polyfill.PopCount(_vp1 & _tailMask) - Polyfill.PopCount(_vn1 & _tailMask));
 }
 
 /// <summary>
@@ -138,13 +143,12 @@ internal static class ShortCharLevenshtein
         for (int i = 0; i < source.Length; i++) masks[PatternMatchVectorChar.At(source, i)] |= 1UL << i;
 
         var state = new MyersWord(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
         {
             char symbol = PatternMatchVectorChar.At(text, i);
-            dist += state.Step(symbol < 128 ? masks[symbol] : 0);
+            state.Step(symbol < 128 ? masks[symbol] : 0);
         }
-        return dist;
+        return state.GetDistance(text.Length);
     }
 
     // Masks are cleared once and keys are read only for non-zero masks, as in
@@ -165,15 +169,14 @@ internal static class ShortCharLevenshtein
         }
 
         var state = new MyersWord(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
         {
             char symbol = PatternMatchVectorChar.At(text, i);
             int slot = SingleWordCharPattern.Hash(symbol);
             while (masks[slot] != 0 && keys[slot] != symbol) slot = (slot + 1) & 127;
-            dist += state.Step(masks[slot]);
+            state.Step(masks[slot]);
         }
-        return dist;
+        return state.GetDistance(text.Length);
     }
 
     // masks[2 * key + word]
@@ -184,15 +187,14 @@ internal static class ShortCharLevenshtein
             masks[2 * PatternMatchVectorChar.At(source, i) + (i >> 6)] |= 1UL << (i & 63);
 
         var state = new MyersTwoWords(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
         {
             char symbol = PatternMatchVectorChar.At(text, i);
             if (symbol < 128)
-                dist += state.Step(masks[2 * symbol], masks[2 * symbol + 1]);
+                state.Step(masks[2 * symbol], masks[2 * symbol + 1]);
             else
-                dist += state.Step(0, 0);
+                state.Step(0, 0);
         }
-        return dist;
+        return state.GetDistance(text.Length);
     }
 }

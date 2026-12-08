@@ -590,8 +590,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
     /// <summary>
     /// Uniform-cost Levenshtein distance from this pattern to <paramref name="text"/>
-    /// (Myers/Hyyrö), reading masks straight from the table. The score update is
-    /// branch-free: its sign depends on the data and mispredicts on varying pairs.
+    /// (Myers/Hyyrö), reading masks straight from the table. The score is
+    /// recovered from the final vertical differences.
     /// </summary>
     internal int LevenshteinDistance<T>(ReadOnlySpan<T> text)
     {
@@ -601,10 +601,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
         ulong[] data = _fixedData;
         int blocks = _blocks;
-        int scoreShift = (m - 1) & 63;
         int tail = m & 63;
         ulong lastMask = tail == 0 ? ulong.MaxValue : (1UL << tail) - 1;
-        int dist = m;
 
         if (blocks == 1)
         {
@@ -615,9 +613,9 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 ulong pm;
                 if (key <= 255u) pm = data[key];
                 else pm = TryGetNonAsciiOffset(key, out int offset) ? _buffer[offset] : 0UL;
-                dist += word.Step(pm);
+                word.Step(pm);
             }
-            return dist;
+            return word.GetDistance(text.Length);
         }
 
         if (blocks == 2)
@@ -637,9 +635,9 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                     pm0 = _buffer[offset];
                     pm1 = _buffer[offset + 1];
                 }
-                dist += words.Step(pm0, pm1);
+                words.Step(pm0, pm1);
             }
-            return dist;
+            return words.GetDistance(text.Length);
         }
 
         ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(2 * blocks) : null;
@@ -663,7 +661,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 else offset = zeroOffset;
                 ReadOnlySpan<ulong> pms = new ReadOnlySpan<ulong>(source, offset, blocks);
 
-                ulong carry = 0, hpIn = 1, hnIn = 0, hpLast = 0, hnLast = 0;
+                ulong carry = 0, hpIn = 1, hnIn = 0;
                 for (int b = 0; b < pms.Length; b++)
                 {
                     ulong vp = vps[b], vn = vns[b];
@@ -674,9 +672,6 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                     ulong d0 = (sum ^ vp) | x;
                     ulong hp = vn | ~(d0 | vp);
                     ulong hn = d0 & vp;
-                    // Kept from the last block for the score, without a branch.
-                    hpLast = hp;
-                    hnLast = hn;
                     ulong hpOut = hp >> 63, hnOut = hn >> 63;
                     hp = (hp << 1) | hpIn;
                     hn = (hn << 1) | hnIn;
@@ -685,9 +680,14 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                     hpIn = hpOut;
                     hnIn = hnOut;
                 }
-                dist += (int)((hpLast >> scoreShift) & 1) - (int)((hnLast >> scoreShift) & 1);
             }
-            return dist;
+            int delta = 0;
+            for (int b = 0; b < blocks; b++)
+            {
+                ulong mask = b == blocks - 1 ? lastMask : ulong.MaxValue;
+                delta += Polyfill.PopCount(vps[b] & mask) - Polyfill.PopCount(vns[b] & mask);
+            }
+            return text.Length + delta;
         }
         finally
         {
