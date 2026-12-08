@@ -1,5 +1,16 @@
 ﻿# Changelog
 
+## v7.0.1
+
+*Faster Levenshtein distance*
+
+- Patterns of three or more 64-bit words (more than 128 characters) run Myers' blocked recurrence column-wise: a group of adjacent words sweeps the whole text with its state in registers and hands the horizontal delta (+1/-1) at every position to the next group, so no addition carry crosses words (Myers 1999). On .NET 8+ with AVX2 the groups are SIMD: lane k holds word b + k and runs one text position behind lane k - 1, so the delta it needs moves up one lane per step; two vectors (8 words with AVX2, 16 with AVX-512) run per step and the masks are gathered. The last group may leave lanes idle. Three-word patterns use a row-wise kernel with all words in registers.
+- Without a cutoff, patterns of three or more words first try narrow bands: a single 64-bit band of 31 (exact when the distance fits) that gives up after 24 rows on dissimilar pairs, then, extrapolated from where it stopped, a Ukkonen band when it covers at most a third of the words. Similar long strings become several times faster.
+- One-word patterns keep VP as two terms, which shortens the per-character dependency chain from eleven operations to nine, and read the distance from the last column (`n + popcount(VP) - popcount(VN)`) instead of updating a score per character. Two-word patterns pass the horizontal delta between their words instead of an addition carry.
+- Non-Latin-1 patterns whose symbols share one 256-symbol page (one script, such as Cyrillic or Greek) look symbols up through a page index instead of the hash table, and the per-pattern buffer starts with room for 64 symbols.
+- Against Lodestar.Text 0.7.0 (`Lodestar.Text.Distances.Levenshtein.Distance`, same distances): 1.06–1.66 times faster at 64 characters, 1.2–1.45 times at 256, 2.3–3.6 times at 1,000 and 2.7–7.9 times at 4,000 (ASCII and Cyrillic, similar and random pairs); at 16 ASCII characters Lodestar.Text stays 5–15 ns ahead. On the large Levenshtein workload the static API takes 2.40 ms per batch against Lodestar.Text's 3.58 ms, and instances 1.75 ms. Table and method in the benchmarks README.
+- Pattern vectors grow by 8 bytes (the page index reference and page); the large workload's 20 instances allocate 2,240 B instead of 2,080 B.
+
 ## v7.0.0
 
 *Score cutoffs in the public API*

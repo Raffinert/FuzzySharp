@@ -4,6 +4,61 @@
 with FuzzySharp 6.0.3 and Lodestar.Fuzzy, and describes the runner, its score
 checks and the representative workloads.
 
+## Levenshtein against Lodestar.Text (7.0.1)
+
+[LodestarLevenshteinBenchmarks.cs](LodestarLevenshteinBenchmarks.cs) times one `Levenshtein.Distance` call per pair against `Lodestar.Text.Distances.Levenshtein.Distance` from [Lodestar.Text](https://github.com/CyrilB1531/lodestar) 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0), both static. Every pair is checked to give the same distance in both libraries and in 7.0.0 before timing. "Similar" pairs change about one symbol in twenty (substitution, deletion or insertion at spread-out positions) and differ in the first symbol, so affix trimming removes little; "random" pairs are two independent strings of the same length. ASCII uses the 26 lowercase letters, Cyrillic the 33 Ukrainian ones.
+
+What changed in 7.0.1:
+
+- **Blocked kernel, column-wise.** Patterns longer than 128 characters (three or more 64-bit words) run Myers' blocked recurrence one group of adjacent words at a time over the whole text, with the group's state in registers. Between groups only the horizontal delta at every text position (+1 or -1, two bits) is kept; as in Myers (1999) a -1 entering a word sets the lowest bit of its match mask, so no addition carry crosses words.
+- **SIMD lane groups (.NET 8+, AVX2).** Lane k of a vector holds word b + k and runs one text position behind lane k - 1, so the delta it needs left lane k - 1 one step earlier and moves up one lane per step. Two vectors run per step (8 words with AVX2, 16 with AVX-512), so their dependency chains overlap, and the masks of all lanes are gathered from one table (non-Latin-1 patterns get a compact copy of their rows). The last group may leave lanes idle; the tables carry a tail pad for them. Three-word patterns use a row-wise kernel with all words in registers instead.
+- **Bands first for similar pairs.** Without a cutoff, patterns of three or more words first run a single 64-bit band of 31 (Hyyrö 2003), exact when the distance fits; on a dissimilar pair it gives up after 24 rows. Where it stopped extrapolates the distance, and a Ukkonen band of that width runs when it covers at most a third of the words.
+- **Shorter one-word chain.** VP is kept as two terms, so the dependency chain from one D0 to the next is nine operations instead of eleven, and the distance is read once from the last column (`n + popcount(VP) - popcount(VN)`).
+- **One-script non-Latin-1 patterns.** When all non-Latin-1 symbols of a pattern lie in one 256-symbol page (Cyrillic, Greek, ...), lookups use a page index instead of the hash table, and the symbol buffer starts with room for 64 symbols instead of growing from 8.
+
+BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 10.0.115, Ubuntu 24.04 cloud VM, Intel Xeon 2.10 GHz (4 vCPUs, AVX-512), pinned to logical CPU 1, `DOTNET_TieredCompilation=0`, two launches of five warmups and seven 200 ms iterations, no outliers removed, measured on 2026-12-08. The VM is shared: differences under about 10% are noise (the 100-character Cyrillic random row has a ±25% interval).
+
+| Length | Alphabet | Pair | Lodestar.Text | 7.0.0 | 7.0.1 | 7.0.1 against Lodestar.Text |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 16 | ASCII | similar | 95 ns | 93 ns | 97 ns | 1.03× slower |
+| 16 | ASCII | random | 98 ns | 103 ns | 113 ns | 1.16× slower |
+| 16 | Cyrillic | similar | 294 ns | 105 ns | 95 ns | 3.10× faster |
+| 16 | Cyrillic | random | 314 ns | 122 ns | 108 ns | 2.91× faster |
+| 64 | ASCII | similar | 316 ns | 354 ns | 299 ns | 1.06× faster |
+| 64 | ASCII | random | 374 ns | 385 ns | 333 ns | 1.12× faster |
+| 64 | Cyrillic | similar | 585 ns | 374 ns | 364 ns | 1.60× faster |
+| 64 | Cyrillic | random | 657 ns | 432 ns | 396 ns | 1.66× faster |
+| 100 | ASCII | similar | 380 ns | 347 ns | 310 ns | 1.23× faster |
+| 100 | ASCII | random | 796 ns | 828 ns | 687 ns | 1.16× faster |
+| 100 | Cyrillic | similar | 817 ns | 386 ns | 384 ns | 2.13× faster |
+| 100 | Cyrillic | random | 1.56 μs | 1.92 μs | 1.62 μs | 1.04× slower |
+| 256 | ASCII | similar | 2.76 μs | 3.19 μs | 1.93 μs | 1.43× faster |
+| 256 | ASCII | random | 3.60 μs | 4.63 μs | 2.94 μs | 1.23× faster |
+| 256 | Cyrillic | similar | 3.39 μs | 4.46 μs | 2.37 μs | 1.43× faster |
+| 256 | Cyrillic | random | 6.24 μs | 7.10 μs | 4.30 μs | 1.45× faster |
+| 1,000 | ASCII | similar | 49.87 μs | 62.10 μs | 21.57 μs | 2.31× faster |
+| 1,000 | ASCII | random | 46.99 μs | 59.61 μs | 20.42 μs | 2.30× faster |
+| 1,000 | Cyrillic | similar | 70.95 μs | 62.53 μs | 20.66 μs | 3.43× faster |
+| 1,000 | Cyrillic | random | 75.15 μs | 64.88 μs | 20.82 μs | 3.61× faster |
+| 4,000 | ASCII | similar | 836.76 μs | 722.68 μs | 128.10 μs | 6.53× faster |
+| 4,000 | ASCII | random | 733.20 μs | 741.79 μs | 267.88 μs | 2.74× faster |
+| 4,000 | Cyrillic | similar | 1.03 ms | 822.85 μs | 130.13 μs | 7.91× faster |
+| 4,000 | Cyrillic | random | 1.08 ms | 784.49 μs | 262.94 μs | 4.11× faster |
+
+Raffinert.FuzzySharp allocates nothing in any row. The 16-character ASCII rows are the one place left where Lodestar.Text is ahead, by 5–15 ns of fixed per-call cost. On the large Levenshtein workload (20 words of 3–1,023 letters, all 400 ordered pairs, same run conditions) Lodestar.Text takes 3.58 ms per batch, the static API 2.40 ms (1.49× faster) and one instance per source word 1.75 ms (2.04× faster); see the main README.
+
+Reproduce from the repository root (the baseline build adds the 7.0.0 column):
+
+```bash
+git worktree add /tmp/fuzzysharp-base 4f58217
+dotnet build /tmp/fuzzysharp-base/FuzzySharp/FuzzySharp.csproj -c Release -f NET10.0 \
+  -p:AssemblyName=FuzzySharp.PerformanceBaseline -p:GeneratePackageOnBuild=false
+export FuzzySharpPerformanceBaseline=/tmp/fuzzysharp-base/FuzzySharp/bin/Release/net10.0/FuzzySharp.PerformanceBaseline.dll
+dotnet build FuzzySharp.Benchmarks/FuzzySharp.Benchmarks.csproj -c Release -t:Rebuild -p:GeneratePackageOnBuild=false
+dotnet FuzzySharp.Benchmarks/bin/Release/net10.0/FuzzySharp.Benchmarks.dll --filter '*LodestarLevenshteinBenchmarks*' '*LevenshteinLarge*' \
+  --affinity 2 --envVars DOTNET_TieredCompilation:0 --iterationCount 7 --iterationTime 200 --warmupCount 5 --launchCount 2 --outliers DontRemove
+```
+
 ## Jaro, Jaro-Winkler and Hamming (7.0.0)
 
 Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565](https://github.com/Raffinert/FuzzySharp/commit/eccb565), built under a renamed assembly; **Latest** is this branch. Setup throws unless both return the same sums. Times are mean per pair, same host and settings as the sections below. Plan for the next steps: [docs/performance-plan.md](../docs/performance-plan.md).

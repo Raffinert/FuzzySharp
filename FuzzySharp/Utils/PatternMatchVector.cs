@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Buffers;
 using System.Runtime.CompilerServices;
 
@@ -65,7 +65,7 @@ public sealed class PatternMatchVector
     {
         var blocks = (length + 63) >> 6;
         return typeof(T) == typeof(char)
-            ? (IPatternMatchVectorImpl<T>)(object)new PatternMatchVectorChar(length, estimatedNonAsciiCharCount: 8, blocks: blocks)
+            ? (IPatternMatchVectorImpl<T>)(object)new PatternMatchVectorChar(length, PatternMatchVectorChar.EstimatedNonLatinSymbols(length), blocks: blocks)
             : new PatternMatchVector<T>(length, 64, blocks);
     }
 }

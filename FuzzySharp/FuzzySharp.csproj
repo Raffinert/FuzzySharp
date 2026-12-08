@@ -1,10 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <FileVersion>7.0.0.0</FileVersion>
-    <Version>7.0.0</Version>
-    <PackageVersion>7.0.0</PackageVersion>
-    <AssemblyVersion>7.0.0.0</AssemblyVersion>
+    <FileVersion>7.0.1.0</FileVersion>
+    <Version>7.0.1</Version>
+    <PackageVersion>7.0.1</PackageVersion>
+    <AssemblyVersion>7.0.1.0</AssemblyVersion>
     <Authors>Yevhen Cherkes;Jacob Bayer</Authors>
     <Company />
     <Description>
@@ -13,7 +13,7 @@
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <IncludeSymbols>true</IncludeSymbols>
     <LangVersion>Latest</LangVersion>
-    <!-- Required by [SkipLocalsInit] on the short character scorers; no unsafe code is used. -->
+    <!-- Required by [SkipLocalsInit] on the short character scorers and by the pointer gathers of the .NET 8+ SIMD Levenshtein lane groups. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/Raffinert/FuzzySharp</PackageProjectUrl>
