@@ -1113,7 +1113,6 @@ public sealed partial class Levenshtein
             var PMitem = sourceVector.GetOrZero(target[i]);
 
             // Update in one loop (D0/HP/HN + shift + VP/VN)
-            var carry = 0UL;
             var carryHP = 1UL;
             var carryHN = 0UL;
             for (var b = 0; b < blocks; b++)
@@ -1121,20 +1120,11 @@ public sealed partial class Levenshtein
                 var pm = PMitem[b];
                 var vp = VP[b];
                 var vn = VN[b];
-                var x = pm | vn;
-                var tmp = x & vp;
-
-                // tmp + vp
-                var sum1 = tmp + vp;
-                var c1 = (sum1 < tmp) ? 1UL : 0UL;
-                // sum1 + carry
-                var sum = sum1 + carry;
-                var c2o = (sum < sum1) ? 1UL : 0UL;
-                carry = c1 | c2o;
-
-                var d0 = (sum ^ vp) | x;
-                var hp = vn | ~(d0 | vp);
-                var hn = d0 & vp;
+                var xv = pm | vn;
+                var eq = pm | carryHN;
+                var xh = unchecked((((eq & vp) + vp) ^ vp) | eq);
+                var hp = vn | ~(xh | vp);
+                var hn = xh & vp;
 
                 var hpHigh = hp >> 63;
                 var hnHigh = hn >> 63;
@@ -1142,8 +1132,8 @@ public sealed partial class Levenshtein
                 hp = (hp << 1) | carryHP;
                 hn = (hn << 1) | carryHN;
 
-                VP[b] = hn | ~(d0 | hp);
-                VN[b] = hp & d0;
+                VP[b] = hn | ~(xv | hp);
+                VN[b] = hp & xv;
 
                 carryHP = hpHigh;
                 carryHN = hnHigh;

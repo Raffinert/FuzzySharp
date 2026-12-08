@@ -661,22 +661,21 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 else offset = zeroOffset;
                 ReadOnlySpan<ulong> pms = new ReadOnlySpan<ulong>(source, offset, blocks);
 
-                ulong carry = 0, hpIn = 1, hnIn = 0;
+                ulong hpIn = 1, hnIn = 0;
                 for (int b = 0; b < pms.Length; b++)
                 {
                     ulong vp = vps[b], vn = vns[b];
-                    ulong x = pms[b] | vn;
-                    ulong u = x & vp;
-                    ulong sum = unchecked(vp + u + carry);
-                    carry = LongestCommonSubsequence.AddCarry(vp, u, sum);
-                    ulong d0 = (sum ^ vp) | x;
-                    ulong hp = vn | ~(d0 | vp);
-                    ulong hn = d0 & vp;
+                    ulong eq = pms[b];
+                    ulong xv = eq | vn;
+                    eq |= hnIn;
+                    ulong xh = unchecked((((eq & vp) + vp) ^ vp) | eq);
+                    ulong hp = vn | ~(xh | vp);
+                    ulong hn = xh & vp;
                     ulong hpOut = hp >> 63, hnOut = hn >> 63;
                     hp = (hp << 1) | hpIn;
                     hn = (hn << 1) | hnIn;
-                    vps[b] = hn | ~(d0 | hp);
-                    vns[b] = hp & d0;
+                    vps[b] = hn | ~(xv | hp);
+                    vns[b] = hp & xv;
                     hpIn = hpOut;
                     hnIn = hnOut;
                 }

@@ -59,30 +59,28 @@ internal struct MyersTwoWords
     {
         ulong vp0 = _vp0, vn0 = _vn0, vp1 = _vp1, vn1 = _vn1;
 
-        ulong x0 = pm0 | vn0;
-        ulong u0 = x0 & vp0;
-        ulong sum0 = unchecked(vp0 + u0);
-        ulong carry = LongestCommonSubsequence.AddCarry(vp0, u0, sum0);
-        ulong d00 = (sum0 ^ vp0) | x0;
-        ulong hp0 = vn0 | ~(d00 | vp0);
-        ulong hn0 = d00 & vp0;
+        ulong xv0 = pm0 | vn0;
+        ulong xh0 = unchecked((((pm0 & vp0) + vp0) ^ vp0) | pm0);
+        ulong hp0 = vn0 | ~(xh0 | vp0);
+        ulong hn0 = xh0 & vp0;
 
-        ulong x1 = pm1 | vn1;
-        ulong u1 = x1 & vp1;
-        ulong sum1 = unchecked(vp1 + u1 + carry);
-        ulong d01 = (sum1 ^ vp1) | x1;
-        ulong hp1 = vn1 | ~(d01 | vp1);
-        ulong hn1 = d01 & vp1;
+        // Blocked Myers threads only the horizontal differences.
+        // The negative incoming bit participates in XH, not XV.
+        ulong xv1 = pm1 | vn1;
+        ulong eq1 = pm1 | (hn0 >> 63);
+        ulong xh1 = unchecked((((eq1 & vp1) + vp1) ^ vp1) | eq1);
+        ulong hp1 = vn1 | ~(xh1 | vp1);
+        ulong hn1 = xh1 & vp1;
 
         // Word 0's outgoing bits shift into word 1.
         ulong hp1In = (hp1 << 1) | (hp0 >> 63);
         ulong hn1In = (hn1 << 1) | (hn0 >> 63);
         hp0 = (hp0 << 1) | 1;
         hn0 <<= 1;
-        _vp0 = hn0 | ~(d00 | hp0);
-        _vn0 = hp0 & d00;
-        _vp1 = hn1In | ~(d01 | hp1In);
-        _vn1 = hp1In & d01;
+        _vp0 = hn0 | ~(xv0 | hp0);
+        _vn0 = hp0 & xv0;
+        _vp1 = hn1In | ~(xv1 | hp1In);
+        _vn1 = hp1In & xv1;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
