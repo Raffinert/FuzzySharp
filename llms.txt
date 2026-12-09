@@ -9,7 +9,7 @@ This is not the original FuzzySharp package (namespace `FuzzySharp`). Code writt
 - Extraction over objects with a selector is `Process.ExtractOneBy`, `ExtractTopBy`, `ExtractAllBy` and `ExtractSortedBy`.
 - `Fuzz.*` compares strings as given. `Process.*` defaults to `WeightedRatioScorer` and `StringPreprocessor.Full`. `Process.Cdist` defaults to simple ratio with no preprocessing.
 - `Process.ExtractOne` returns `null` when no choice reaches the cutoff. `ExtractedResult<T>` has the fields `Value`, `Score` and `Index`.
-- For one query against many strings, use a cached scorer (`CachedWeightedRatioScorer`, `CachedDefaultRatioScorer`, ...), a `Process.Configure().Cached()` pipeline or a distance instance (`new Levenshtein(source)`). They are `IDisposable`. A cached scorer does not preprocess its query.
+- For one query against many strings, use a cached scorer (`CachedWeightedRatioScorer`, `CachedDefaultRatioScorer`, ...), a `Process.Configure().Cached()` pipeline or a distance instance (`new Levenshtein(source)`). Dispose cached scorers and distance instances (`using`); pipelines are structs and need no disposal. A cached scorer does not preprocess its query.
 - Pass a cutoff (`cutoff` or `scoreCutoff`) whenever there is a threshold: built-in scorers use it to skip work.
 
 ## Docs

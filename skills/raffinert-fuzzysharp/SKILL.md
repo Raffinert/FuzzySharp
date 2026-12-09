@@ -85,7 +85,7 @@ var choices = new[] { "Atlanta Falcons", "New York Jets", "New York Giants", "Da
 ExtractedResult<string> best = Process.ExtractOne("cowboys", choices);
 // best.Value == "Dallas Cowboys", best.Score == 90, best.Index == 3
 
-IEnumerable<ExtractedResult<string>> top = Process.ExtractTop("new york", choices, limit: 2, cutoff: 60);
+List<ExtractedResult<string>> top = Process.ExtractTop("new york", choices, limit: 2, cutoff: 60).ToList();
 ```
 
 - Methods: `ExtractOne` (best match, or `null` when nothing reaches `cutoff`), `ExtractTop` (best `limit`,
@@ -102,6 +102,8 @@ IEnumerable<ExtractedResult<string>> top = Process.ExtractTop("new york", choice
 - Objects: `Process.ExtractOneBy(query, items, x => x.Name)` (also `ExtractTopBy`, `ExtractAllBy`,
   `ExtractSortedBy`). The query can be a string or the same type as the items.
 - Results: `ExtractedResult<T>` has the fields `Value`, `Score` (`double`) and `Index` (position in the input).
+- `ExtractTop`, `ExtractSorted` and `ExtractAll` return lazy `IEnumerable`s: scoring may run only when you
+  enumerate them, and again on every enumeration. Call `.ToList()` once if you use the results more than once.
 
 ### Many queries against many choices: `Process.Cdist`
 
@@ -139,7 +141,7 @@ For a single comparison, call `Fuzz.*` instead: building a cached scorer for one
 ```csharp
 // Per call: a CachedWeightedRatioScorer is built for each query.
 var pipeline = Process.Configure().Cached().Parallel().Build();
-var matches = pipeline.ExtractTop("goolge", largeChoices, limit: 10, cutoff: 70);
+var matches = pipeline.ExtractTop("goolge", largeChoices, limit: 10, cutoff: 70).ToList();
 
 // Stateless scorer of your choice.
 var ratio = Process.Configure().WithScorer(ScorerCache.Get<DefaultRatioScorer>()).Build();
@@ -148,7 +150,7 @@ var ratio = Process.Configure().WithScorer(ScorerCache.Get<DefaultRatioScorer>()
 // Its Extract* methods take no query argument.
 using var queryScorer = new CachedWeightedRatioScorer(StringPreprocessor.Full("new york mets"));
 var fixedQuery = Process.Configure().Cached(queryScorer).Parallel().Build();
-var results = fixedQuery.ExtractAll(choiceSet1);
+var results = fixedQuery.ExtractAll(choiceSet1).ToList();
 ```
 
 `.Cached()` and `.Parallel()` can be called in either order. `.Parallel(new ParallelOptions { ... })`
