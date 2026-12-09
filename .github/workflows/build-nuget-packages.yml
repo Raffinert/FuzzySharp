@@ -31,6 +31,9 @@ jobs:
       - name: Test
         run: dotnet test FuzzySharp.Test/FuzzySharp.Test.csproj --configuration Release --no-restore --no-build
 
+      - name: Test skill examples
+        run: dotnet test FuzzySharp.DocsTest/FuzzySharp.DocsTest.csproj --configuration Release --no-restore --no-build
+
       - name: Pack
         run: dotnet pack FuzzySharp/FuzzySharp.csproj --configuration Release --no-restore --no-build --output artifacts -p:GeneratePackageOnBuild=false -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg
 
