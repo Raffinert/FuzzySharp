@@ -13,8 +13,16 @@ namespace Raffinert.FuzzySharp.Utils;
 internal sealed partial class PatternMatchVectorChar
 {
 #if NET8_0_OR_GREATER
-    /// <summary>True when the skewed SIMD LCS runs for this pattern.</summary>
-    private bool UseLaneGroupLcs => _blocks >= 6 && Avx2.IsSupported;
+    /// <summary>
+    /// True when the skewed SIMD LCS beats the row-wise loop for this pattern
+    /// and a text of <paramref name="textLength"/> elements. A short text pays
+    /// the fixed cost (row offsets, and for non-Latin-1 patterns a compact copy
+    /// of the mask rows) and the lane groups' fill and drain steps over few
+    /// positions, so it runs row-wise.
+    /// </summary>
+    private bool UseLaneGroupLcs(int textLength) =>
+        _blocks >= 6 && Avx2.IsSupported
+        && textLength >= (_buffer == null ? 16 : _blocks >= 16 ? 48 : 128);
 
     /// <summary>
     /// Hyyrö's LCS recurrence (S' = (S + (S &amp; M)) | (S &amp; ~M)) for patterns

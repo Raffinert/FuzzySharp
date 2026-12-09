@@ -513,7 +513,7 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
         if (Length == 0) return 0;
 #if NET8_0_OR_GREATER
-        if (UseLaneGroupLcs && text.Length > 0) return BlockedSimilarity(text);
+        if (UseLaneGroupLcs(text.Length)) return BlockedSimilarity(text);
 #endif
 
         ulong[] data = _fixedData;
@@ -607,19 +607,19 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     /// </summary>
     internal int Similarity<T>(ReadOnlySpan<T> text, int scoreCutoff)
     {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
         if (scoreCutoff > Length || scoreCutoff > text.Length) return 0;
         if (!LongestCommonSubsequence.IsBandNarrower(Length, text.Length, scoreCutoff))
             return Similarity(text);
 #if NET8_0_OR_GREATER
         // A band over more than about three fifths of the words costs more
         // than the full recurrence in lane groups, which is exact.
-        if (UseLaneGroupLcs)
+        if (UseLaneGroupLcs(text.Length))
         {
             long bandWords = ((long)(Length - scoreCutoff) + 1 + (text.Length - scoreCutoff)) / 64 + 2;
             if (5 * bandWords > 3L * _blocks) return BlockedSimilarity(text);
         }
 #endif
-        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
 
         ulong[] data = _fixedData;
         int blocks = _blocks;

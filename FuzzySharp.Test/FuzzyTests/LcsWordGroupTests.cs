@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Xunit;
 
@@ -59,14 +59,19 @@ public class LcsWordGroupTests
         }
     }
 
-    // Short texts against long patterns: the lane groups' idle lanes at both
-    // ends of the text cover more than the text itself.
+    // Short texts against long patterns, on both sides of the length from
+    // which lane groups run: their idle lanes at both ends of the text cover
+    // more than the text itself.
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
     [InlineData(7)]
     [InlineData(15)]
     [InlineData(17)]
+    [InlineData(47)]
+    [InlineData(48)]
+    [InlineData(127)]
+    [InlineData(128)]
     public void ShortTextsAgainstLongPatterns(int textLength)
     {
         var random = new Random(88 + textLength);
