@@ -236,31 +236,7 @@ internal sealed partial class PatternMatchVectorChar
         offsets = offsets.Slice(0, n + 2 * OffsetPad);
         try
         {
-            // Mask row offsets into one table, in reverse text order: position j
-            // is at OffsetPad + n - 1 - j, so the positions t, t - 1, ... that
-            // the lanes of a skewed group read lie at increasing addresses. A
-            // Latin-1 pattern reads its own table, whose zero row serves absent
-            // symbols; a pattern with other symbols gets a compact copy of its
-            // rows, so every lane loads from a single array.
-            ulong[] table = _fixedData;
-            int zeroOffset = _zeroMaskOffset;
-            Span<int> reversed = offsets.Slice(OffsetPad, n);
-            if (_buffer != null)
-            {
-                rentedTable = BuildCompactTable(text, reversed);
-                table = rentedTable;
-                zeroOffset = 0;
-            }
-            else
-            {
-                for (int j = 0; j < n; j++)
-                {
-                    char key = At(text, j);
-                    Item(reversed, n - 1 - j) = key <= 255u ? key * blocks : zeroOffset;
-                }
-            }
-            offsets.Slice(0, OffsetPad).Fill(zeroOffset);
-            offsets.Slice(n + OffsetPad).Fill(zeroOffset);
+            ulong[] table = FillRowOffsets(text, offsets, out rentedTable);
             // Row 0 grows by one per text element: +1 enters the first word everywhere.
             carries.Fill(1);
 
@@ -363,6 +339,43 @@ internal sealed partial class PatternMatchVectorChar
             if (rentedOffsets != null) ArrayPool<int>.Shared.Return(rentedOffsets);
             if (rentedTable != null) ArrayPool<ulong>.Shared.Return(rentedTable);
         }
+    }
+
+    /// <summary>
+    /// Mask row offsets into one table, in reverse text order: position j is
+    /// at OffsetPad + n - 1 - j of <paramref name="offsets"/>, so the positions
+    /// t, t - 1, ... that the lanes of a skewed group read lie at increasing
+    /// addresses, and the OffsetPad entries on both sides point at a zero row.
+    /// A Latin-1 pattern reads its own table, whose zero row serves absent
+    /// symbols; a pattern with other symbols gets a compact copy of its rows
+    /// (returned in <paramref name="rentedTable"/>), so every lane loads from
+    /// a single array.
+    /// </summary>
+    private ulong[] FillRowOffsets<T>(ReadOnlySpan<T> text, Span<int> offsets, out ulong[] rentedTable)
+    {
+        int n = text.Length;
+        int blocks = _blocks;
+        ulong[] table = _fixedData;
+        int zeroOffset = _zeroMaskOffset;
+        Span<int> reversed = offsets.Slice(OffsetPad, n);
+        rentedTable = null;
+        if (_buffer != null)
+        {
+            rentedTable = BuildCompactTable(text, reversed);
+            table = rentedTable;
+            zeroOffset = 0;
+        }
+        else
+        {
+            for (int j = 0; j < n; j++)
+            {
+                char key = At(text, j);
+                Item(reversed, n - 1 - j) = key <= 255u ? key * blocks : zeroOffset;
+            }
+        }
+        offsets.Slice(0, OffsetPad).Fill(zeroOffset);
+        offsets.Slice(n + OffsetPad).Fill(zeroOffset);
+        return table;
     }
 
     /// <summary>

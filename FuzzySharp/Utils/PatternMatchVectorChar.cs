@@ -15,15 +15,16 @@ namespace Raffinert.FuzzySharp.Utils;
 internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 {
     private readonly ArrayPool<ulong> _pool;
-    // Non-Latin-1 keys only, allocated lazily: an open-addressed table with
+    // Non-Latin-1 keys off the indexed page, allocated lazily: an open-addressed table with
     // linear probing. A slot holds (index << 16) | key with a 1-based mask
     // index, so 0 is the empty sentinel. Load stays at most one half.
     private uint[] _slots;
     private int _slotMask;
-    // When every non-Latin-1 key shares one 256-symbol page (one script, such
-    // as Cyrillic or Greek), _page is that page and _pageIndex maps the low
-    // byte to the 1-based mask index, so a lookup needs no probing and a key
-    // from another page is absent at once. -1: no key yet; -2: several pages.
+    // The 256-symbol page of the first non-Latin-1 key (one script, such as
+    // Cyrillic or Greek) is indexed directly: _pageIndex maps the low byte to
+    // the 1-based mask index, so its keys need no probing. Keys from other
+    // pages go to the slots, which stay unallocated until one arrives, so a
+    // single-script pattern finds a foreign key absent at once. -1: no key yet.
     private ushort[] _pageIndex;
     private int _page;
     private const int InitialSlotCount = 64;
@@ -90,7 +91,6 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         _slots = null;
         _slotMask = 0;
         _buffer = null;
-        _pageIndex = null;
         _page = -1;
         _capacity = Math.Max(2, estimatedNonAsciiCharCount);
         _next = 0;
@@ -274,28 +274,58 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         presence.StoreTo(_fixedData, _asciiPresenceOffset);
     }
 
-    // A key already seen on the single page is set without probing.
+    // Keys on the page of the first non-Latin-1 key live in the page index;
+    // only keys from other pages go to the hash table.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void AddNonAscii(char key, int block, ulong bit)
     {
-        if (_page >= 0 && key >> 8 == _page)
+        if (key >> 8 == _page)
         {
             int index = _pageIndex[key & 255];
-            if (index != 0)
-            {
-                _buffer[(index - 1) * _blocks + block] |= bit;
-                return;
-            }
+            if (index == 0) index = AddPageKey(key);
+            _buffer[(index - 1) * _blocks + block] |= bit;
+            return;
         }
         AddNonAsciiBit(key, block, bit);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private int AddPageKey(char key)
+    {
+        int index = NewKeyIndex();
+        _pageIndex[key & 255] = (ushort)index;
+        return index;
+    }
+
+    // A fresh 1-based mask index with its slice cleared.
+    private int NewKeyIndex()
+    {
+        if (_next >= _capacity)
+            GrowBuffer();
+        int index = ++_next;
+        // Intentionally do not clear the entire buffer. Each new key slice is cleared once.
+        Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
+        return index;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddNonAsciiBit(char key, int block, ulong bit)
     {
+        if (_page == -1)
+        {
+            // First non-Latin-1 key: its page becomes the single page.
+            InitializeNonAsciiStorage();
+            _page = key >> 8;
+            int first = AddPageKey(key);
+            _buffer[(first - 1) * _blocks + block] |= bit;
+            return;
+        }
+
         if (_slots == null)
         {
-            InitializeNonAsciiStorage();
+            _slots = ArrayPool<uint>.Shared.Rent(InitialSlotCount);
+            Array.Clear(_slots, 0, InitialSlotCount);
+            _slotMask = InitialSlotCount - 1;
         }
 
         int slot = Slot(key, _slotMask);
@@ -305,17 +335,8 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
             uint entry = _slots[slot];
             if (entry == 0)
             {
-                if (_next >= _capacity)
-                    GrowBuffer();
-
-                index = ++_next;
+                index = NewKeyIndex();
                 _slots[slot] = ((uint)index << 16) | key;
-                if (_page == -1) _page = key >> 8;
-                if (_page == key >> 8) _pageIndex[key & 255] = (ushort)index;
-                else _page = -2;
-
-                // Clear this character's slice once
-                Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
                 if (2 * _next > _slotMask + 1)
                     GrowSlots();
                 break;
@@ -334,11 +355,9 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     private void InitializeNonAsciiStorage()
     {
         _buffer = _pool.Rent(_capacity * _blocks);
-        // Intentionally do not clear the entire buffer. Each new key slice is cleared once.
-        _slots = ArrayPool<uint>.Shared.Rent(InitialSlotCount);
-        Array.Clear(_slots, 0, InitialSlotCount);
-        _slotMask = InitialSlotCount - 1;
-        _pageIndex = ArrayPool<ushort>.Shared.Rent(256);
+        // Kept with the vector across reuse (RentOneOff): renting it per
+        // pattern cost more than clearing it.
+        _pageIndex ??= new ushort[256];
         Array.Clear(_pageIndex, 0, 256);
     }
 
@@ -371,9 +390,7 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int FindNonAscii(char key)
     {
-        int page = _page;
-        if (page >= 0)
-            return key >> 8 == page ? _pageIndex[key & 255] : 0;
+        if (key >> 8 == _page) return _pageIndex[key & 255];
         uint[] slots = _slots;
         if (slots == null) return 0;
         int mask = _slotMask;
@@ -542,6 +559,10 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
             return Polyfill.PopCount(~s0) + Polyfill.PopCount(~s1 & lastMask);
         }
 
+#if NET8_0_OR_GREATER
+        if (UseLaneGroupLcs && text.Length > 0) return BlockedSimilarity(text);
+#endif
+
         ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(blocks) : null;
         Span<ulong> state = rented == null ? stackalloc ulong[blocks] : rented.AsSpan(0, blocks);
         try
@@ -583,6 +604,15 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         if (scoreCutoff > Length || scoreCutoff > text.Length) return 0;
         if (!LongestCommonSubsequence.IsBandNarrower(Length, text.Length, scoreCutoff))
             return Similarity(text);
+#if NET8_0_OR_GREATER
+        // A band over more than about three fifths of the words costs more
+        // than the full recurrence in lane groups, which is exact.
+        if (UseLaneGroupLcs)
+        {
+            long bandWords = ((long)(Length - scoreCutoff) + 1 + (text.Length - scoreCutoff)) / 64 + 2;
+            if (5 * bandWords > 3L * _blocks) return BlockedSimilarity(text);
+        }
+#endif
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
 
         ulong[] data = _fixedData;
@@ -726,12 +756,8 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         if (_threadCached) ReturnCleanFixedData();
         else _pool.Return(_fixedData);
 
-        if (_slots != null)
-        {
-            ArrayPool<uint>.Shared.Return(_slots);
-            ArrayPool<ushort>.Shared.Return(_pageIndex);
-            _pool.Return(_buffer);
-        }
+        if (_slots != null) ArrayPool<uint>.Shared.Return(_slots);
+        if (_buffer != null) _pool.Return(_buffer);
 
         // A disposed vector may stay cached for reuse (RentOneOff); holding the
         // returned arrays would keep a large pooled table alive after the pool
@@ -739,7 +765,6 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         _fixedData = null;
         _buffer = null;
         _slots = null;
-        _pageIndex = null;
         _page = -1;
     }
 }
