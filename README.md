@@ -693,31 +693,13 @@ public double Score(string input1, string input2, double scoreCutoff)
 
 ## AI Assistants
 
-AI coding assistants often confuse this package with the original FuzzySharp and suggest its API (`int` scores, `PreprocessMode`). Two files give them the current API:
-
-- [`skills/raffinert-fuzzysharp/SKILL.md`](skills/raffinert-fuzzysharp/SKILL.md) is an [Agent Skill](https://agentskills.io), a format read by Claude Code, GitHub Copilot (CLI, cloud agent and VS Code) and other assistants.
-- [`llms.txt`](llms.txt) is a short summary in the [llms.txt](https://llmstxt.org) format, with links to the full docs.
-
-To install the skill, put the `raffinert-fuzzysharp` folder with its `SKILL.md` into a skills folder your assistant reads:
-
-| Assistant | In your repository | For all your projects |
-|---|---|---|
-| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| GitHub Copilot CLI | `.github/skills/`, `.claude/skills/` or `.agents/skills/` | `~/.copilot/skills/` or `~/.agents/skills/` |
-| GitHub Copilot in VS Code and the cloud agent | `.github/skills/` | `~/.copilot/skills/` |
-| Other Agent Skills tools | usually `.agents/skills/` | see the tool's docs |
-
-For example, for a repository:
+The repository ships an [Agent Skill](https://agentskills.io) for this library, [`skills/raffinert-fuzzysharp`](skills/raffinert-fuzzysharp/SKILL.md), and an [`llms.txt`](llms.txt). Install the skill with the [`skills`](https://github.com/vercel-labs/skills) CLI:
 
 ```bash
-mkdir -p .github/skills/raffinert-fuzzysharp
-curl -fsSL https://raw.githubusercontent.com/Raffinert/FuzzySharp/master/skills/raffinert-fuzzysharp/SKILL.md \
-  -o .github/skills/raffinert-fuzzysharp/SKILL.md
+npx skills add Raffinert/FuzzySharp        # add -g for all projects, -a <agent> to choose assistants
 ```
 
-In GitHub Copilot CLI you can also run `copilot skill add <file, URL or folder>`, then `/skills reload` in an open session.
-
-The examples in the skill are compiled and checked by `FuzzySharp.DocsTest`, so a change that breaks them fails the build.
+Or copy the `raffinert-fuzzysharp` folder into your assistant's skills folder (`.claude/skills/`, `.github/skills/` or `.agents/skills/`).
 
 ## Credits
 
