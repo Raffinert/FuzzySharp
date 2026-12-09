@@ -169,8 +169,12 @@ EditOp[] ops = Levenshtein.GetEditOps("kitten", "sitting");
 `Levenshtein` also takes `insertCost`, `deleteCost` and `replaceCost`. `Indel`, `LongestCommonSubsequence`,
 `OSA`, `DamerauLevenshtein`, `Jaro`, `JaroWinkler`, `Hamming`, `Prefix` and `Postfix` offer `Distance`,
 `Similarity`, `NormalizedDistance` and `NormalizedSimilarity`, each with an optional `scoreCutoff`.
-Normalized values are 0 to 1, while `Fuzz` and `Process` scores are 0 to 100. A distance above
-`scoreCutoff` comes back as `scoreCutoff + 1`, not as the exact distance.
+Normalized values are 0 to 1, while `Fuzz` and `Process` scores are 0 to 100. When a result misses
+`scoreCutoff`, it is not exact:
+
+- integer `Distance` above the cutoff returns `scoreCutoff + 1`;
+- `NormalizedDistance`, and the `double` `Jaro.Distance` / `JaroWinkler.Distance`, above the cutoff return `1`;
+- `Similarity` and `NormalizedSimilarity` below the cutoff return `0`.
 
 ## Performance checklist
 
@@ -185,6 +189,7 @@ Normalized values are 0 to 1, while `Fuzz` and `Process` scores are 0 to 100. A 
    scorers per pair.
 6. Dispose cached scorers and distance instances (`using`), so their pooled buffers return to the pool.
 7. Preprocess choices once if you search them repeatedly, then pass `processor: StringPreprocessor.None`.
+   `None` turns off processing of the query too, so apply the same preprocessor to each query yourself.
 
 ## Custom scorers
 
