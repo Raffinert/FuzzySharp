@@ -433,11 +433,12 @@ internal sealed partial class PatternMatchVectorChar
     // 0 reads the delta entering the group and the top lane writes the one
     // leaving it. Two vectors run per step, the second one vector's width of
     // positions behind the first and fed by its top lane, so their dependency
-    // chains overlap. Masks are gathered: the lanes' row offsets are adjacent
-    // in the reversed offsets. Lanes outside the text keep their state.
+    // chains overlap. Each lane loads its own mask (Gather4): the lanes' row
+    // offsets are adjacent in the reversed offsets. Lanes outside the text
+    // keep their state.
 
     /// <summary>Words [b, b + 16) in two eight-lane vectors.</summary>
-    private static unsafe int LaneGroup16(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
+    private static int LaneGroup16(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
     {
         int n = carries.Length;
         var vpA = Vector512<ulong>.AllBitsSet;
@@ -446,31 +447,19 @@ internal sealed partial class PatternMatchVectorChar
         var vpB = Vector512<ulong>.AllBitsSet;
         var vnB = Vector512<ulong>.Zero;
         var hB = Vector512<ulong>.Zero;
-        var wordsA = Vector256.Create(b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6, b + 7);
-        var wordsB = wordsA + Vector256.Create(8);
         var lane = Vector512.Create(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L);
         var limit = Vector512.Create((long)n);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 15;
             for (int t = 0; t < steps; t++)
             {
-                int* at = offset + (top - t);
-                // .NET exposes no 512-bit gather: two 256-bit halves each.
-                var indexA = Avx.LoadVector256(at) + wordsA;
-                var indexB = Avx.LoadVector256(at + 8) + wordsB;
-                var pmA = Vector512.Create(
-                    Avx2.GatherVector256(rows, indexA.GetLower(), 8),
-                    Avx2.GatherVector256(rows, indexA.GetUpper(), 8));
-                var pmB = Vector512.Create(
-                    Avx2.GatherVector256(rows, indexB.GetLower(), 8),
-                    Avx2.GatherVector256(rows, indexB.GetUpper(), 8));
+                int at = top - t;
+                var pmA = Vector512.Create(Gather4(table, offsets, at, b), Gather4(table, offsets, at + 4, b + 4));
+                var pmB = Vector512.Create(Gather4(table, offsets, at + 8, b + 8), Gather4(table, offsets, at + 12, b + 12));
 
-                var carryIn = Vector512.Create(t < n ? (ulong)carry[t] : 0UL);
+                var carryIn = Vector512.Create(t < n ? (ulong)carries[t] : 0UL);
                 var hinA = Avx512F.AlignRight64(hA, carryIn, 7);
                 var hinB = Avx512F.AlignRight64(hB, hA, 7);
                 var nvpAhp = hinA & Vector512.Create(1UL);
@@ -516,7 +505,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 15 && t - 15 < n)
-                    carry[t - 15] = (byte)hB.GetElement(7);
+                    carries[t - 15] = (byte)hB.GetElement(7);
             }
         }
 
@@ -530,7 +519,7 @@ internal sealed partial class PatternMatchVectorChar
     }
 
     /// <summary>Words [b, b + 8) in two four-lane vectors.</summary>
-    private static unsafe int LaneGroup8(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
+    private static int LaneGroup8(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
     {
         int n = carries.Length;
         var vpA = Vector256<ulong>.AllBitsSet;
@@ -539,24 +528,19 @@ internal sealed partial class PatternMatchVectorChar
         var vpB = Vector256<ulong>.AllBitsSet;
         var vnB = Vector256<ulong>.Zero;
         var hB = Vector256<ulong>.Zero;
-        var wordsA = Vector128.Create(b, b + 1, b + 2, b + 3);
-        var wordsB = wordsA + Vector128.Create(4);
         var lane = Vector256.Create(0L, 1L, 2L, 3L);
         var limit = Vector256.Create((long)n);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 7;
             for (int t = 0; t < steps; t++)
             {
-                int* at = offset + (top - t);
-                var pmA = Avx2.GatherVector256(rows, Sse2.LoadVector128(at) + wordsA, 8);
-                var pmB = Avx2.GatherVector256(rows, Sse2.LoadVector128(at + 4) + wordsB, 8);
+                int at = top - t;
+                var pmA = Gather4(table, offsets, at, b);
+                var pmB = Gather4(table, offsets, at + 4, b + 4);
 
-                var carryIn = Vector256.Create(t < n ? (ulong)carry[t] : 0UL);
+                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
                 var hinA = ShiftLanesUp(hA, carryIn);
                 var hinB = ShiftLanesUp(hB, hA);
                 var nvpAhp = hinA & Vector256.Create(1UL);
@@ -602,7 +586,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 7 && t - 7 < n)
-                    carry[t - 7] = (byte)hB.GetElement(3);
+                    carries[t - 7] = (byte)hB.GetElement(3);
             }
         }
 
@@ -616,26 +600,22 @@ internal sealed partial class PatternMatchVectorChar
     }
 
     /// <summary>Words [b, b + 4) in one four-lane vector.</summary>
-    private static unsafe int LaneGroup4(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
+    private static int LaneGroup4(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int m)
     {
         int n = carries.Length;
         var vp = Vector256<ulong>.AllBitsSet;
         var vn = Vector256<ulong>.Zero;
         var h = Vector256<ulong>.Zero;
-        var words = Vector128.Create(b, b + 1, b + 2, b + 3);
         var lane = Vector256.Create(0L, 1L, 2L, 3L);
         var limit = Vector256.Create((long)n);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 3;
             for (int t = 0; t < steps; t++)
             {
-                var pm = Avx2.GatherVector256(rows, Sse2.LoadVector128(offset + (top - t)) + words, 8);
-                var carryIn = Vector256.Create(t < n ? (ulong)carry[t] : 0UL);
+                var pm = Gather4(table, offsets, top - t, b);
+                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
                 var hin = ShiftLanesUp(h, carryIn);
                 var nvphp = hin & Vector256.Create(1UL);
                 var nvphn = Vector256.ShiftRightLogical(hin, 1);
@@ -664,7 +644,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 3 && t - 3 < n)
-                    carry[t - 3] = (byte)h.GetElement(3);
+                    carries[t - 3] = (byte)h.GetElement(3);
             }
         }
 
@@ -673,6 +653,19 @@ internal sealed partial class PatternMatchVectorChar
             sum += VerticalDelta(vp.GetElement(k), vn.GetElement(k), m, b + k);
         return sum;
     }
+
+    /// <summary>
+    /// The masks of words b .. b + 3 at the rows listed in offsets[at .. at + 3]
+    /// (one word per lane, row k + 1 one word right of row k). Four indexed
+    /// loads: the AVX2 gather needs a pointer, and measured no faster here.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<ulong> Gather4(ulong[] table, Span<int> offsets, int at, int b) =>
+        Vector256.Create(
+            table[offsets[at] + b],
+            table[offsets[at + 1] + b + 1],
+            table[offsets[at + 2] + b + 2],
+            table[offsets[at + 3] + b + 3]);
 
     /// <summary>Lanes moved up by one: lane 0 takes lane 3 of <paramref name="below"/>, lane k lane k - 1 of <paramref name="h"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

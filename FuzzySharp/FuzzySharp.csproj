@@ -13,7 +13,7 @@
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <IncludeSymbols>true</IncludeSymbols>
     <LangVersion>Latest</LangVersion>
-    <!-- Required by [SkipLocalsInit] on the short character scorers and by the pointer gathers of the .NET 8+ SIMD Levenshtein lane groups. -->
+    <!-- Required by [SkipLocalsInit] on the short character scorers; no unsafe code is used. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/Raffinert/FuzzySharp</PackageProjectUrl>

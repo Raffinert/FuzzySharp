@@ -101,35 +101,24 @@ internal sealed partial class PatternMatchVectorChar
         : word == blocks - 1 ? Polyfill.PopCount(~s & lastMask) : 0;
 
     /// <summary>Words [b, b + 16) in two eight-lane vectors.</summary>
-    private static unsafe int LcsLaneGroup16(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
+    private static int LcsLaneGroup16(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
     {
         int n = carries.Length;
         var sA = Vector512<ulong>.AllBitsSet;
         var sB = Vector512<ulong>.AllBitsSet;
         var cA = Vector512<ulong>.Zero;
         var cB = Vector512<ulong>.Zero;
-        var wordsA = Vector256.Create(b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6, b + 7);
-        var wordsB = wordsA + Vector256.Create(8);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 15;
             for (int t = 0; t < steps; t++)
             {
-                int* at = offset + (top - t);
-                var indexA = Avx.LoadVector256(at) + wordsA;
-                var indexB = Avx.LoadVector256(at + 8) + wordsB;
-                var pmA = Vector512.Create(
-                    Avx2.GatherVector256(rows, indexA.GetLower(), 8),
-                    Avx2.GatherVector256(rows, indexA.GetUpper(), 8));
-                var pmB = Vector512.Create(
-                    Avx2.GatherVector256(rows, indexB.GetLower(), 8),
-                    Avx2.GatherVector256(rows, indexB.GetUpper(), 8));
+                int at = top - t;
+                var pmA = Vector512.Create(Gather4(table, offsets, at, b), Gather4(table, offsets, at + 4, b + 4));
+                var pmB = Vector512.Create(Gather4(table, offsets, at + 8, b + 8), Gather4(table, offsets, at + 12, b + 12));
 
-                var carryIn = Vector512.Create(t < n ? (ulong)carry[t] : 0UL);
+                var carryIn = Vector512.Create(t < n ? (ulong)carries[t] : 0UL);
                 var cinA = Avx512F.AlignRight64(cA, carryIn, 7);
                 var cinB = Avx512F.AlignRight64(cB, cA, 7);
                 var uA = sA & pmA;
@@ -142,7 +131,7 @@ internal sealed partial class PatternMatchVectorChar
                 sB = tB | Vector512.AndNot(sB, uB);
 
                 if (t >= 15 && t - 15 < n)
-                    carry[t - 15] = (byte)cB.GetElement(7);
+                    carries[t - 15] = (byte)cB.GetElement(7);
             }
         }
 
@@ -156,29 +145,24 @@ internal sealed partial class PatternMatchVectorChar
     }
 
     /// <summary>Words [b, b + 8) in two four-lane vectors.</summary>
-    private static unsafe int LcsLaneGroup8(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
+    private static int LcsLaneGroup8(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
     {
         int n = carries.Length;
         var sA = Vector256<ulong>.AllBitsSet;
         var sB = Vector256<ulong>.AllBitsSet;
         var cA = Vector256<ulong>.Zero;
         var cB = Vector256<ulong>.Zero;
-        var wordsA = Vector128.Create(b, b + 1, b + 2, b + 3);
-        var wordsB = wordsA + Vector128.Create(4);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 7;
             for (int t = 0; t < steps; t++)
             {
-                int* at = offset + (top - t);
-                var pmA = Avx2.GatherVector256(rows, Sse2.LoadVector128(at) + wordsA, 8);
-                var pmB = Avx2.GatherVector256(rows, Sse2.LoadVector128(at + 4) + wordsB, 8);
+                int at = top - t;
+                var pmA = Gather4(table, offsets, at, b);
+                var pmB = Gather4(table, offsets, at + 4, b + 4);
 
-                var carryIn = Vector256.Create(t < n ? (ulong)carry[t] : 0UL);
+                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
                 var cinA = ShiftLanesUp(cA, carryIn);
                 var cinB = ShiftLanesUp(cB, cA);
                 var uA = sA & pmA;
@@ -191,7 +175,7 @@ internal sealed partial class PatternMatchVectorChar
                 sB = tB | Vector256.AndNot(sB, uB);
 
                 if (t >= 7 && t - 7 < n)
-                    carry[t - 7] = (byte)cB.GetElement(3);
+                    carries[t - 7] = (byte)cB.GetElement(3);
             }
         }
 
@@ -205,23 +189,19 @@ internal sealed partial class PatternMatchVectorChar
     }
 
     /// <summary>Words [b, b + 4) in one four-lane vector.</summary>
-    private static unsafe int LcsLaneGroup4(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
+    private static int LcsLaneGroup4(ulong[] table, Span<int> offsets, Span<byte> carries, int b, int blocks, ulong lastMask)
     {
         int n = carries.Length;
         var s = Vector256<ulong>.AllBitsSet;
         var c = Vector256<ulong>.Zero;
-        var words = Vector128.Create(b, b + 1, b + 2, b + 3);
 
-        fixed (ulong* rows = table)
-        fixed (int* offset = offsets)
-        fixed (byte* carry = carries)
         {
             int top = OffsetPad + n - 1;
             int steps = n + 3;
             for (int t = 0; t < steps; t++)
             {
-                var pm = Avx2.GatherVector256(rows, Sse2.LoadVector128(offset + (top - t)) + words, 8);
-                var carryIn = Vector256.Create(t < n ? (ulong)carry[t] : 0UL);
+                var pm = Gather4(table, offsets, top - t, b);
+                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
                 var cin = ShiftLanesUp(c, carryIn);
                 var u = s & pm;
                 var sum = s + u + cin;
@@ -229,7 +209,7 @@ internal sealed partial class PatternMatchVectorChar
                 s = sum | Vector256.AndNot(s, u);
 
                 if (t >= 3 && t - 3 < n)
-                    carry[t - 3] = (byte)c.GetElement(3);
+                    carries[t - 3] = (byte)c.GetElement(3);
             }
         }
 
