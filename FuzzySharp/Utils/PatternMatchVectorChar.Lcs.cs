@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 #endif
@@ -111,14 +112,16 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 15;
             for (int t = 0; t < steps; t++)
             {
                 int at = top - t;
-                var pmA = Vector512.Create(Gather4(table, offsets, at, b), Gather4(table, offsets, at + 4, b + 4));
-                var pmB = Vector512.Create(Gather4(table, offsets, at + 8, b + 8), Gather4(table, offsets, at + 12, b + 12));
+                var pmA = Vector512.Create(Gather4(ref rows, ref offs, at, b), Gather4(ref rows, ref offs, at + 4, b + 4));
+                var pmB = Vector512.Create(Gather4(ref rows, ref offs, at + 8, b + 8), Gather4(ref rows, ref offs, at + 12, b + 12));
 
-                var carryIn = Vector512.Create(t < n ? (ulong)carries[t] : 0UL);
+                var carryIn = Vector512.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var cinA = Avx512F.AlignRight64(cA, carryIn, 7);
                 var cinB = Avx512F.AlignRight64(cB, cA, 7);
                 var uA = sA & pmA;
@@ -131,7 +134,7 @@ internal sealed partial class PatternMatchVectorChar
                 sB = tB | Vector512.AndNot(sB, uB);
 
                 if (t >= 15 && t - 15 < n)
-                    carries[t - 15] = (byte)cB.GetElement(7);
+                    Item(carries, t - 15) = (byte)cB.GetElement(7);
             }
         }
 
@@ -155,14 +158,16 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 7;
             for (int t = 0; t < steps; t++)
             {
                 int at = top - t;
-                var pmA = Gather4(table, offsets, at, b);
-                var pmB = Gather4(table, offsets, at + 4, b + 4);
+                var pmA = Gather4(ref rows, ref offs, at, b);
+                var pmB = Gather4(ref rows, ref offs, at + 4, b + 4);
 
-                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
+                var carryIn = Vector256.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var cinA = ShiftLanesUp(cA, carryIn);
                 var cinB = ShiftLanesUp(cB, cA);
                 var uA = sA & pmA;
@@ -175,7 +180,7 @@ internal sealed partial class PatternMatchVectorChar
                 sB = tB | Vector256.AndNot(sB, uB);
 
                 if (t >= 7 && t - 7 < n)
-                    carries[t - 7] = (byte)cB.GetElement(3);
+                    Item(carries, t - 7) = (byte)cB.GetElement(3);
             }
         }
 
@@ -197,11 +202,13 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 3;
             for (int t = 0; t < steps; t++)
             {
-                var pm = Gather4(table, offsets, top - t, b);
-                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
+                var pm = Gather4(ref rows, ref offs, top - t, b);
+                var carryIn = Vector256.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var cin = ShiftLanesUp(c, carryIn);
                 var u = s & pm;
                 var sum = s + u + cin;
@@ -209,7 +216,7 @@ internal sealed partial class PatternMatchVectorChar
                 s = sum | Vector256.AndNot(s, u);
 
                 if (t >= 3 && t - 3 < n)
-                    carries[t - 3] = (byte)c.GetElement(3);
+                    Item(carries, t - 3) = (byte)c.GetElement(3);
             }
         }
 

@@ -452,14 +452,16 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 15;
             for (int t = 0; t < steps; t++)
             {
                 int at = top - t;
-                var pmA = Vector512.Create(Gather4(table, offsets, at, b), Gather4(table, offsets, at + 4, b + 4));
-                var pmB = Vector512.Create(Gather4(table, offsets, at + 8, b + 8), Gather4(table, offsets, at + 12, b + 12));
+                var pmA = Vector512.Create(Gather4(ref rows, ref offs, at, b), Gather4(ref rows, ref offs, at + 4, b + 4));
+                var pmB = Vector512.Create(Gather4(ref rows, ref offs, at + 8, b + 8), Gather4(ref rows, ref offs, at + 12, b + 12));
 
-                var carryIn = Vector512.Create(t < n ? (ulong)carries[t] : 0UL);
+                var carryIn = Vector512.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var hinA = Avx512F.AlignRight64(hA, carryIn, 7);
                 var hinB = Avx512F.AlignRight64(hB, hA, 7);
                 var nvpAhp = hinA & Vector512.Create(1UL);
@@ -505,7 +507,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 15 && t - 15 < n)
-                    carries[t - 15] = (byte)hB.GetElement(7);
+                    Item(carries, t - 15) = (byte)hB.GetElement(7);
             }
         }
 
@@ -533,14 +535,16 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 7;
             for (int t = 0; t < steps; t++)
             {
                 int at = top - t;
-                var pmA = Gather4(table, offsets, at, b);
-                var pmB = Gather4(table, offsets, at + 4, b + 4);
+                var pmA = Gather4(ref rows, ref offs, at, b);
+                var pmB = Gather4(ref rows, ref offs, at + 4, b + 4);
 
-                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
+                var carryIn = Vector256.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var hinA = ShiftLanesUp(hA, carryIn);
                 var hinB = ShiftLanesUp(hB, hA);
                 var nvpAhp = hinA & Vector256.Create(1UL);
@@ -586,7 +590,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 7 && t - 7 < n)
-                    carries[t - 7] = (byte)hB.GetElement(3);
+                    Item(carries, t - 7) = (byte)hB.GetElement(3);
             }
         }
 
@@ -611,11 +615,13 @@ internal sealed partial class PatternMatchVectorChar
 
         {
             int top = OffsetPad + n - 1;
+            ref ulong rows = ref MemoryMarshal.GetArrayDataReference(table);
+            ref int offs = ref MemoryMarshal.GetReference(offsets);
             int steps = n + 3;
             for (int t = 0; t < steps; t++)
             {
-                var pm = Gather4(table, offsets, top - t, b);
-                var carryIn = Vector256.Create(t < n ? (ulong)carries[t] : 0UL);
+                var pm = Gather4(ref rows, ref offs, top - t, b);
+                var carryIn = Vector256.Create(t < n ? (ulong)Item(carries, t) : 0UL);
                 var hin = ShiftLanesUp(h, carryIn);
                 var nvphp = hin & Vector256.Create(1UL);
                 var nvphn = Vector256.ShiftRightLogical(hin, 1);
@@ -644,7 +650,7 @@ internal sealed partial class PatternMatchVectorChar
                 }
 
                 if (t >= 3 && t - 3 < n)
-                    carries[t - 3] = (byte)h.GetElement(3);
+                    Item(carries, t - 3) = (byte)h.GetElement(3);
             }
         }
 
@@ -656,16 +662,22 @@ internal sealed partial class PatternMatchVectorChar
 
     /// <summary>
     /// The masks of words b .. b + 3 at the rows listed in offsets[at .. at + 3]
-    /// (one word per lane, row k + 1 one word right of row k). Four indexed
-    /// loads: the AVX2 gather needs a pointer, and measured no faster here.
+    /// (one word per lane, row k + 1 one word right of row k). Four reads
+    /// without bounds checks: every offset is a row start inside the table
+    /// (the zero row for positions outside the text) and b + 3 stays within
+    /// the row or the table's tail pad, so no read leaves the arrays. The AVX2
+    /// gather needs a pointer and measured no faster.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<ulong> Gather4(ulong[] table, Span<int> offsets, int at, int b) =>
-        Vector256.Create(
-            table[offsets[at] + b],
-            table[offsets[at + 1] + b + 1],
-            table[offsets[at + 2] + b + 2],
-            table[offsets[at + 3] + b + 3]);
+    private static Vector256<ulong> Gather4(ref ulong rows, ref int offsets, int at, int b)
+    {
+        ref int row = ref Unsafe.Add(ref offsets, (nint)(uint)at);
+        return Vector256.Create(
+            Unsafe.Add(ref rows, (nint)(uint)(row + b)),
+            Unsafe.Add(ref rows, (nint)(uint)(Unsafe.Add(ref row, 1) + b + 1)),
+            Unsafe.Add(ref rows, (nint)(uint)(Unsafe.Add(ref row, 2) + b + 2)),
+            Unsafe.Add(ref rows, (nint)(uint)(Unsafe.Add(ref row, 3) + b + 3)));
+    }
 
     /// <summary>Lanes moved up by one: lane 0 takes lane 3 of <paramref name="below"/>, lane k lane k - 1 of <paramref name="h"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
