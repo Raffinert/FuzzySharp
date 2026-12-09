@@ -35,9 +35,11 @@ Do not reference both packages in one project.
 using Raffinert.FuzzySharp;                                     // Fuzz, Process, Levenshtein, Indel, LongestCommonSubsequence, Jaro, JaroWinkler, OSA, DamerauLevenshtein, Hamming, Prefix, Postfix
 using Raffinert.FuzzySharp.Extractor;                           // ExtractedResult<T>
 using Raffinert.FuzzySharp.PreProcess;                          // StringPreprocessor
-using Raffinert.FuzzySharp.SimilarityRatio;                     // ScorerCache, IRatioScorer, ICachedRatioScorer
+using Raffinert.FuzzySharp.SimilarityRatio;                     // ScorerCache
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer;              // IRatioScorer, ICachedRatioScorer
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive; // DefaultRatioScorer, PartialRatioScorer, Token*Scorer, CachedDefaultRatioScorer, CachedToken*Scorer
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;    // WeightedRatioScorer, CachedWeightedRatioScorer
+using Raffinert.FuzzySharp.Edits;                               // EditOp, OpCode, MatchingBlock
 ```
 
 ## Two strings: `Fuzz`
@@ -54,12 +56,14 @@ Every method returns a `double` from 0 to 100 and has three overloads: `(a, b)`,
 | `Fuzz.TokenInitialismRatio` | "NASA" vs "National Aeronautics Space Administration" |
 | `Fuzz.TokenAbbreviationRatio` | abbreviated words ("bl 420" vs "Baseline section 420") |
 | `Fuzz.TokenDifferenceRatio` | compares sorted word lists with whole words as units, so a word is either equal or different |
-| `Fuzz.WeightedRatio` | general-purpose default that combines the above; use it when unsure |
+| `Fuzz.WeightedRatio` | general-purpose default; use it when unsure. It takes the best of scaled `Ratio`, `PartialRatio`, `TokenSortRatio` and `TokenSetRatio` (not the initialism, abbreviation or difference scorers) |
 
 Each token method also has a `Partial*` variant (`PartialTokenSortRatio`, `PartialTokenSetRatio`, and so on).
 
 `Fuzz` compares strings as given, so case and punctuation count. Pass `StringPreprocessor.Full` to
-lowercase (invariant culture), strip non-alphanumeric characters and normalize whitespace:
+lowercase letters (invariant culture), replace every other non-alphanumeric character with a space and trim
+both ends. It does not collapse inner spaces: `"ABC-DEF"` becomes `"abc def"`, but `"ABC---DEF"` becomes
+`"abc   def"`, and the extra spaces count in `Ratio`. A null or whitespace-only input becomes `""`.
 
 ```csharp
 Fuzz.Ratio("new york mets", "NEW YORK METS");                          // < 100
@@ -107,8 +111,9 @@ double[,] scores = Process.Cdist(queries, choices,
 ```
 
 Returns `double[queries.Count, choices.Count]`. Like RapidFuzz's `cdist`, its defaults are
-`DefaultRatioScorer` (simple ratio) and **no** preprocessing. With `DefaultRatioScorer` on .NET 8+, queries
-of up to 64 characters are scored in SIMD lanes, 16 at a time.
+`DefaultRatioScorer` (simple ratio) and **no** preprocessing. With `DefaultRatioScorer` on .NET 8+ and hardware
+that accelerates `Vector256`, queries of up to 64 characters share one 256-bit vector: 16 queries of up to
+16 characters, 8 of up to 32, or 4 of up to 64. Longer queries use a cached scorer per query.
 
 ## Reusing work: cached scorers, instances and pipelines
 

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compiles and runs the C# examples in skills/raffinert-fuzzysharp/SKILL.md
+       against the current library, so API changes that break them fail the build. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>Raffinert.$(MSBuildProjectName)</AssemblyName>
+    <RootNamespace>Raffinert.$(MSBuildProjectName)</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FuzzySharp\FuzzySharp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\skills\raffinert-fuzzysharp\SKILL.md" Link="SKILL.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

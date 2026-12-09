@@ -95,7 +95,7 @@ Fuzz.WeightedRatio(
 
 Similarity scores are `double` values in the range 0–100.
 
-By default, `Fuzz` methods compare strings as-is. `Process` extraction methods use `StringPreprocessor.Full` by default, which normalizes whitespace, lowercases, and strips non-alphanumeric characters.
+By default, `Fuzz` methods compare strings as-is. `Process` extraction methods use `StringPreprocessor.Full` by default, which lowercases letters, replaces every other non-alphanumeric character with a space, and trims both ends (inner runs of spaces are kept).
 
 ## Choosing a Scorer
 
@@ -545,7 +545,7 @@ double score = jaroWinkler.SimilarityWith("MARHTA", scoreCutoff: 0.9);
 ## String Preprocessors
 <p align="right"><a href="https://dotnetfiddle.net/cIQ6PB">Run .NET fiddle</a></p>
 
-By default, `Fuzz` methods compare strings as-is. Pass `StringPreprocessor.Full` to normalize whitespace, lowercase, and strip non-alphanumeric characters before comparing:
+By default, `Fuzz` methods compare strings as-is. Pass `StringPreprocessor.Full` to lowercase letters, replace every other non-alphanumeric character with a space, and trim both ends before comparing (inner runs of spaces are kept, so `"ABC---DEF"` becomes `"abc   def"`):
 
 ```csharp
 Fuzz.Ratio("new york mets", "NEW YORK METS");
@@ -695,8 +695,29 @@ public double Score(string input1, string input2, double scoreCutoff)
 
 AI coding assistants often confuse this package with the original FuzzySharp and suggest its API (`int` scores, `PreprocessMode`). Two files give them the current API:
 
-- [`skills/raffinert-fuzzysharp/SKILL.md`](skills/raffinert-fuzzysharp/SKILL.md) is an [Agent Skill](https://agentskills.io): copy the `raffinert-fuzzysharp` folder into your assistant's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`).
+- [`skills/raffinert-fuzzysharp/SKILL.md`](skills/raffinert-fuzzysharp/SKILL.md) is an [Agent Skill](https://agentskills.io), a format read by Claude Code, GitHub Copilot (CLI, cloud agent and VS Code) and other assistants.
 - [`llms.txt`](llms.txt) is a short summary in the [llms.txt](https://llmstxt.org) format, with links to the full docs.
+
+To install the skill, put the `raffinert-fuzzysharp` folder with its `SKILL.md` into a skills folder your assistant reads:
+
+| Assistant | In your repository | For all your projects |
+|---|---|---|
+| Claude Code | `.claude/skills/` | `~/.claude/skills/` |
+| GitHub Copilot CLI | `.github/skills/`, `.claude/skills/` or `.agents/skills/` | `~/.copilot/skills/` or `~/.agents/skills/` |
+| GitHub Copilot in VS Code and the cloud agent | `.github/skills/` | `~/.copilot/skills/` |
+| Other Agent Skills tools | usually `.agents/skills/` | see the tool's docs |
+
+For example, for a repository:
+
+```bash
+mkdir -p .github/skills/raffinert-fuzzysharp
+curl -fsSL https://raw.githubusercontent.com/Raffinert/FuzzySharp/master/skills/raffinert-fuzzysharp/SKILL.md \
+  -o .github/skills/raffinert-fuzzysharp/SKILL.md
+```
+
+In GitHub Copilot CLI you can also run `copilot skill add <file, URL or folder>`, then `/skills reload` in an open session.
+
+The examples in the skill are compiled and checked by `FuzzySharp.DocsTest`, so a change that breaks them fails the build.
 
 ## Credits
 
