@@ -1,0 +1,24 @@
+# Raffinert.FuzzySharp
+
+> Fast .NET fuzzy string matching (FuzzyWuzzy/RapidFuzz style): similarity scores, best-match search over lists, cached scorers, reusable parallel pipelines and bit-parallel edit distances. NuGet package `Raffinert.FuzzySharp`, namespace `Raffinert.FuzzySharp`, current major version 7.
+
+This is not the original FuzzySharp package (namespace `FuzzySharp`). Code written for the original often does not compile here:
+
+- Scores and cutoffs are `double` from 0 to 100, not `int`. Normalized distance APIs return 0 to 1.
+- Preprocessing is a `Func<string, string>`: `StringPreprocessor.Full` or `StringPreprocessor.None` (namespace `Raffinert.FuzzySharp.PreProcess`), not `PreprocessMode`.
+- Extraction over objects with a selector is `Process.ExtractOneBy`, `ExtractTopBy`, `ExtractAllBy` and `ExtractSortedBy`.
+- `Fuzz.*` compares strings as given. `Process.*` defaults to `WeightedRatioScorer` and `StringPreprocessor.Full`. `Process.Cdist` defaults to simple ratio with no preprocessing.
+- `Process.ExtractOne` returns `null` when no choice reaches the cutoff. `ExtractedResult<T>` has the fields `Value`, `Score` and `Index`.
+- For one query against many strings, use a cached scorer (`CachedWeightedRatioScorer`, `CachedDefaultRatioScorer`, ...), a `Process.Configure().Cached()` pipeline or a distance instance (`new Levenshtein(source)`). They are `IDisposable`. A cached scorer does not preprocess its query.
+- Pass a cutoff (`cutoff` or `scoreCutoff`) whenever there is a threshold: built-in scorers use it to skip work.
+
+## Docs
+
+- [Agent skill](https://github.com/Raffinert/FuzzySharp/blob/master/skills/raffinert-fuzzysharp/SKILL.md): concise usage guide for AI coding assistants: choosing a scorer, extraction, caching, distances, performance, migration from the original FuzzySharp
+- [README](https://github.com/Raffinert/FuzzySharp/blob/master/README.md): full documentation with examples
+- [Changelog](https://github.com/Raffinert/FuzzySharp/blob/master/CHANGELOG.md): release history and breaking changes in 5.0, 6.0 and 7.0
+
+## Optional
+
+- [Benchmarks](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md): performance results and how to reproduce them
+- [NuGet package](https://www.nuget.org/packages/Raffinert.FuzzySharp)

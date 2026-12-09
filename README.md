@@ -45,6 +45,7 @@ Use Raffinert.FuzzySharp when you need to:
 - [String Preprocessors](#string-preprocessors)
 - [Performance](#performance)
 - [Migration Notes](#migration-notes)
+- [AI Assistants](#ai-assistants)
 - [Credits](#credits)
 - [Support](#support)
 
@@ -689,6 +690,13 @@ public double Score(string input1, string input2, double scoreCutoff)
 
 - `WeightedRatioScorer` is `sealed`; wrap it instead of deriving from it.
 - Extraction passes the cutoff, the current best (`ExtractOne`) or the lowest kept score (`ExtractTop`) to the scorer, so custom scorers that implement the cutoff method can skip work too.
+
+## AI Assistants
+
+AI coding assistants often confuse this package with the original FuzzySharp and suggest its API (`int` scores, `PreprocessMode`). Two files give them the current API:
+
+- [`skills/raffinert-fuzzysharp/SKILL.md`](skills/raffinert-fuzzysharp/SKILL.md) is an [Agent Skill](https://agentskills.io): copy the `raffinert-fuzzysharp` folder into your assistant's skills folder (for Claude Code, `.claude/skills/` in your project or `~/.claude/skills/`).
+- [`llms.txt`](llms.txt) is a short summary in the [llms.txt](https://llmstxt.org) format, with links to the full docs.
 
 ## Credits
 
