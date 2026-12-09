@@ -12,14 +12,24 @@ namespace Raffinert.FuzzySharp.Utils;
 /// Each char maps to a mask of length <see cref="Blocks"/> ulongs.
 /// Bit position indicates where that char occurs in the pattern.
 /// </summary>
-internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
+internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 {
     private readonly ArrayPool<ulong> _pool;
-    // Non-Latin-1 keys only, allocated lazily: an open-addressed table with
+    // Non-Latin-1 keys off the indexed page, allocated lazily: an open-addressed table with
     // linear probing. A slot holds (index << 16) | key with a 1-based mask
     // index, so 0 is the empty sentinel. Load stays at most one half.
     private uint[] _slots;
     private int _slotMask;
+    // The 256-symbol page of the first non-Latin-1 key (one script, such as
+    // Cyrillic or Greek) is indexed directly: _pageIndex maps the low byte to
+    // the 1-based mask index, so its keys need no probing. Keys from other
+    // pages go to the slots, which stay unallocated until one arrives, so a
+    // single-script pattern finds a foreign key absent at once. -1: no key yet.
+    private ushort[] _pageIndex;
+    private int _page;
+    // A reused one-off vector (RentOneOff) owns its page index across uses;
+    // other vectors rent it, so a cached scorer allocates nothing for it.
+    private bool _ownsPageIndex;
     private const int InitialSlotCount = 64;
 
     private ulong[] _fixedData; // Single table: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
@@ -65,7 +75,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
 
         // Single table for all fixed-size data:
         // Layout: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
-        int totalFixedSize = (256 * _blocks) + 4 + _blocks;
+        int totalFixedSize = FixedDataSize(_blocks);
         _asciiPresenceOffset = 256 * _blocks;
 
         _threadCached = threadCacheAllowed && blocks <= MaxThreadCachedBlocks;
@@ -84,6 +94,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         _slots = null;
         _slotMask = 0;
         _buffer = null;
+        _page = -1;
         _capacity = Math.Max(2, estimatedNonAsciiCharCount);
         _next = 0;
         _disposed = false;
@@ -111,10 +122,18 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
 
         if (vector == null)
-            return new PatternMatchVectorChar(length, estimatedNonAsciiCharCount: 8, blocks);
-        vector.Initialize(length, estimatedNonAsciiCharCount: 8, blocks, threadCacheAllowed: true);
+            vector = new PatternMatchVectorChar(length, EstimatedNonLatinSymbols(length), blocks);
+        else
+            vector.Initialize(length, EstimatedNonLatinSymbols(length), blocks, threadCacheAllowed: true);
+        vector._ownsPageIndex = true;
         return vector;
     }
+
+    /// <summary>
+    /// Room for the distinct non-Latin-1 symbols of a pattern, so that a script
+    /// such as Cyrillic (about 33 letters per case) does not grow the buffer.
+    /// </summary>
+    internal static int EstimatedNonLatinSymbols(int length) => Math.Min(length, 64);
 
     /// <summary>Disposes a rented vector and keeps it for reuse; a second return is ignored.</summary>
     internal static void ReturnOneOff(PatternMatchVectorChar vector)
@@ -155,7 +174,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 }
                 else
                 {
-                    AddNonAsciiBit(key, block, bit);
+                    AddNonAscii(key, block, bit);
                 }
             }
         }
@@ -211,7 +230,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
                 }
                 else
                 {
-                    AddNonAsciiBit(key, block, bit);
+                    AddNonAscii(key, block, bit);
                 }
             }
         }
@@ -254,18 +273,64 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             }
             else
             {
-                AddNonAsciiBit(key, 0, bit);
+                AddNonAscii(key, 0, bit);
             }
         }
         presence.StoreTo(_fixedData, _asciiPresenceOffset);
     }
 
+    // Keys on the page of the first non-Latin-1 key live in the page index;
+    // only keys from other pages go to the hash table.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void AddNonAscii(char key, int block, ulong bit)
+    {
+        if (key >> 8 == _page)
+        {
+            int index = _pageIndex[key & 255];
+            if (index == 0) index = AddPageKey(key);
+            _buffer[(index - 1) * _blocks + block] |= bit;
+            return;
+        }
+        AddNonAsciiBit(key, block, bit);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int AddPageKey(char key)
+    {
+        int index = NewKeyIndex();
+        _pageIndex[key & 255] = (ushort)index;
+        return index;
+    }
+
+    // A fresh 1-based mask index with its slice cleared.
+    private int NewKeyIndex()
+    {
+        if (_next >= _capacity)
+            GrowBuffer();
+        int index = ++_next;
+        // Intentionally do not clear the entire buffer. Each new key slice is cleared once.
+        Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
+        return index;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddNonAsciiBit(char key, int block, ulong bit)
     {
+        if (_page == -1)
+        {
+            // First non-Latin-1 key: its page becomes the single page.
+            InitializeNonAsciiStorage();
+            _page = key >> 8;
+            int first = AddPageKey(key);
+            _buffer[(first - 1) * _blocks + block] |= bit;
+            return;
+        }
+
         if (_slots == null)
         {
-            InitializeNonAsciiStorage();
+            _slots = ArrayPool<uint>.Shared.Rent(InitialSlotCount);
+            Array.Clear(_slots, 0, InitialSlotCount);
+            _slotMask = InitialSlotCount - 1;
         }
 
         int slot = Slot(key, _slotMask);
@@ -275,14 +340,8 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             uint entry = _slots[slot];
             if (entry == 0)
             {
-                if (_next >= _capacity)
-                    GrowBuffer();
-
-                index = ++_next;
+                index = NewKeyIndex();
                 _slots[slot] = ((uint)index << 16) | key;
-
-                // Clear this character's slice once
-                Array.Clear(_buffer, (index - 1) * _blocks, _blocks);
                 if (2 * _next > _slotMask + 1)
                     GrowSlots();
                 break;
@@ -301,10 +360,11 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     private void InitializeNonAsciiStorage()
     {
         _buffer = _pool.Rent(_capacity * _blocks);
-        // Intentionally do not clear the entire buffer. Each new key slice is cleared once.
-        _slots = ArrayPool<uint>.Shared.Rent(InitialSlotCount);
-        Array.Clear(_slots, 0, InitialSlotCount);
-        _slotMask = InitialSlotCount - 1;
+        // A reused one-off vector keeps its own: renting it per call cost more
+        // than clearing it.
+        if (_pageIndex == null)
+            _pageIndex = _ownsPageIndex ? new ushort[256] : ArrayPool<ushort>.Shared.Rent(256);
+        Array.Clear(_pageIndex, 0, 256);
     }
 
     private void GrowSlots()
@@ -336,6 +396,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int FindNonAscii(char key)
     {
+        if (key >> 8 == _page) return _pageIndex[key & 255];
         uint[] slots = _slots;
         if (slots == null) return 0;
         int mask = _slotMask;
@@ -451,6 +512,9 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     {
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
         if (Length == 0) return 0;
+#if NET8_0_OR_GREATER
+        if (UseLaneGroupLcs(text.Length)) return BlockedSimilarity(text);
+#endif
 
         ulong[] data = _fixedData;
         int blocks = _blocks;
@@ -504,6 +568,7 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
             return Polyfill.PopCount(~s0) + Polyfill.PopCount(~s1 & lastMask);
         }
 
+
         ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(blocks) : null;
         Span<ulong> state = rented == null ? stackalloc ulong[blocks] : rented.AsSpan(0, blocks);
         try
@@ -542,10 +607,19 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
     /// </summary>
     internal int Similarity<T>(ReadOnlySpan<T> text, int scoreCutoff)
     {
+        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
         if (scoreCutoff > Length || scoreCutoff > text.Length) return 0;
         if (!LongestCommonSubsequence.IsBandNarrower(Length, text.Length, scoreCutoff))
             return Similarity(text);
-        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
+#if NET8_0_OR_GREATER
+        // A band over more than about three fifths of the words costs more
+        // than the full recurrence in lane groups, which is exact.
+        if (UseLaneGroupLcs(text.Length))
+        {
+            long bandWords = ((long)(Length - scoreCutoff) + 1 + (text.Length - scoreCutoff)) / 64 + 2;
+            if (5 * bandWords > 3L * _blocks) return BlockedSimilarity(text);
+        }
+#endif
 
         ulong[] data = _fixedData;
         int blocks = _blocks;
@@ -588,177 +662,6 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
     }
 
-    /// <summary>
-    /// Uniform-cost Levenshtein distance from this pattern to <paramref name="text"/>
-    /// (Myers/Hyyrö), reading masks straight from the table. The score update is
-    /// branch-free: its sign depends on the data and mispredicts on varying pairs.
-    /// </summary>
-    internal int LevenshteinDistance<T>(ReadOnlySpan<T> text)
-    {
-        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
-        int m = Length;
-        if (m == 0) return text.Length;
-
-        ulong[] data = _fixedData;
-        int blocks = _blocks;
-        int scoreShift = (m - 1) & 63;
-        int tail = m & 63;
-        ulong lastMask = tail == 0 ? ulong.MaxValue : (1UL << tail) - 1;
-        int dist = m;
-
-        if (blocks == 1)
-        {
-            var word = new MyersWord(m);
-            for (int i = 0; i < text.Length; i++)
-            {
-                char key = At(text, i);
-                ulong pm;
-                if (key <= 255u) pm = data[key];
-                else pm = TryGetNonAsciiOffset(key, out int offset) ? _buffer[offset] : 0UL;
-                dist += word.Step(pm);
-            }
-            return dist;
-        }
-
-        if (blocks == 2)
-        {
-            var words = new MyersTwoWords(m);
-            for (int i = 0; i < text.Length; i++)
-            {
-                char key = At(text, i);
-                ulong pm0 = 0, pm1 = 0;
-                if (key <= 255u)
-                {
-                    pm0 = data[2 * key];
-                    pm1 = data[2 * key + 1];
-                }
-                else if (TryGetNonAsciiOffset(key, out int offset))
-                {
-                    pm0 = _buffer[offset];
-                    pm1 = _buffer[offset + 1];
-                }
-                dist += words.Step(pm0, pm1);
-            }
-            return dist;
-        }
-
-        ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(2 * blocks) : null;
-        Span<ulong> state = rented == null ? stackalloc ulong[2 * 64] : rented.AsSpan();
-        try
-        {
-            Span<ulong> vps = state.Slice(0, blocks);
-            Span<ulong> vns = state.Slice(blocks, blocks);
-            vps.Fill(ulong.MaxValue);
-            vps[blocks - 1] = lastMask;
-            vns.Clear();
-            int zeroOffset = _zeroMaskOffset;
-
-            for (int i = 0; i < text.Length; i++)
-            {
-                char key = At(text, i);
-                ulong[] source = data;
-                int offset;
-                if (key <= 255u) offset = key * blocks;
-                else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
-                else offset = zeroOffset;
-                ReadOnlySpan<ulong> pms = new ReadOnlySpan<ulong>(source, offset, blocks);
-
-                ulong carry = 0, hpIn = 1, hnIn = 0, hpLast = 0, hnLast = 0;
-                for (int b = 0; b < pms.Length; b++)
-                {
-                    ulong vp = vps[b], vn = vns[b];
-                    ulong x = pms[b] | vn;
-                    ulong u = x & vp;
-                    ulong sum = unchecked(vp + u + carry);
-                    carry = LongestCommonSubsequence.AddCarry(vp, u, sum);
-                    ulong d0 = (sum ^ vp) | x;
-                    ulong hp = vn | ~(d0 | vp);
-                    ulong hn = d0 & vp;
-                    // Kept from the last block for the score, without a branch.
-                    hpLast = hp;
-                    hnLast = hn;
-                    ulong hpOut = hp >> 63, hnOut = hn >> 63;
-                    hp = (hp << 1) | hpIn;
-                    hn = (hn << 1) | hnIn;
-                    vps[b] = hn | ~(d0 | hp);
-                    vns[b] = hp & d0;
-                    hpIn = hpOut;
-                    hnIn = hnOut;
-                }
-                dist += (int)((hpLast >> scoreShift) & 1) - (int)((hnLast >> scoreShift) & 1);
-            }
-            return dist;
-        }
-        finally
-        {
-            if (rented != null)
-                ArrayPool<ulong>.Shared.Return(rented);
-        }
-    }
-
-    /// <summary>
-    /// Uniform Levenshtein distance when it is at most <paramref name="maxDistance"/>;
-    /// otherwise some value above it. Patterns of three or more words update only
-    /// the words inside the Ukkonen band (see <see cref="Levenshtein.LevenshteinBand"/>).
-    /// T must be char.
-    /// </summary>
-    internal int LevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
-    {
-        if (Levenshtein.UseSmallBand(Length, text.Length, maxDistance))
-            return SmallBandLevenshteinDistance(text, maxDistance);
-        if (!Levenshtein.IsBandNarrower(Length, text.Length, maxDistance))
-            return LevenshteinDistance(text);
-        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
-
-        ulong[] data = _fixedData;
-        int blocks = _blocks;
-        ulong[] masks = ArrayPool<ulong>.Shared.Rent(2 * blocks);
-        int[] scores = ArrayPool<int>.Shared.Rent(blocks);
-        try
-        {
-            var band = new Levenshtein.LevenshteinBand(masks.AsSpan(0, blocks), masks.AsSpan(blocks, blocks),
-                scores.AsSpan(0, blocks), Length, text.Length, maxDistance);
-            int zeroOffset = _zeroMaskOffset;
-            for (int i = 0; i < text.Length; i++)
-            {
-                char key = At(text, i);
-                ulong[] source = data;
-                int offset;
-                if (key <= 255u) offset = key * blocks;
-                else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
-                else offset = zeroOffset;
-                band.Range(i, out int first, out int last);
-                band.Advance(new ReadOnlySpan<ulong>(source, offset, blocks), first, last);
-            }
-            return band.Distance;
-        }
-        finally
-        {
-            ArrayPool<ulong>.Shared.Return(masks);
-            ArrayPool<int>.Shared.Return(scores);
-        }
-    }
-
-    private int SmallBandLevenshteinDistance<T>(ReadOnlySpan<T> text, int maxDistance)
-    {
-        if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
-        ulong[] data = _fixedData;
-        int blocks = _blocks;
-        int zeroOffset = _zeroMaskOffset;
-        var band = new Levenshtein.SmallBand(Length, text.Length, maxDistance);
-        for (int i = 0; i < text.Length; i++)
-        {
-            char key = At(text, i);
-            ulong[] source = data;
-            int offset;
-            if (key <= 255u) offset = key * blocks;
-            else if (TryGetNonAsciiOffset(key, out offset)) source = _buffer;
-            else offset = zeroOffset;
-            if (!band.Step(new ReadOnlySpan<ulong>(source, offset, blocks))) break;
-        }
-        return band.Distance;
-    }
-
     // Reinterprets a char element of a generic span. Every caller tests
     // T == char first; the check below keeps a future caller that forgets
     // from reading memory as the wrong type, and the JIT removes it for char.
@@ -787,6 +690,13 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         return index != 0;
     }
 
+    /// <summary>
+    /// Fixed table size for <paramref name="blocks"/> words: 256 Latin-1 rows, the
+    /// presence words, the zero row, and a tail pad that lets a partly filled
+    /// SIMD lane group read past the last row.
+    /// </summary>
+    internal static int FixedDataSize(int blocks) => (256 * blocks) + 4 + blocks + LaneGroupPad;
+
     private static ulong[] TakeCleanFixedData(int size)
     {
         ulong[] data = t_fixedData0;
@@ -803,10 +713,11 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         }
 
         // Round the block count up to a power of two so growing pattern sizes
-        // allocate at most a few tables per thread.
+        // allocate at most a few tables per thread. The size includes the tail
+        // pad, so a power-of-two block count keeps its own table size.
         int blocks = 1;
-        while (256 * blocks + 4 + blocks < size) blocks <<= 1;
-        return new ulong[256 * blocks + 4 + blocks];
+        while (FixedDataSize(blocks) < size) blocks <<= 1;
+        return new ulong[FixedDataSize(blocks)];
     }
 
     private void ReturnCleanFixedData()
@@ -851,10 +762,12 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         if (_threadCached) ReturnCleanFixedData();
         else _pool.Return(_fixedData);
 
-        if (_slots != null)
+        if (_slots != null) ArrayPool<uint>.Shared.Return(_slots);
+        if (_buffer != null) _pool.Return(_buffer);
+        if (_pageIndex != null && !_ownsPageIndex)
         {
-            ArrayPool<uint>.Shared.Return(_slots);
-            _pool.Return(_buffer);
+            ArrayPool<ushort>.Shared.Return(_pageIndex);
+            _pageIndex = null;
         }
 
         // A disposed vector may stay cached for reuse (RentOneOff); holding the
@@ -863,5 +776,6 @@ internal sealed class PatternMatchVectorChar : IPatternMatchVectorImpl<char>
         _fixedData = null;
         _buffer = null;
         _slots = null;
+        _page = -1;
     }
 }

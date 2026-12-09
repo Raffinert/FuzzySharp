@@ -1,89 +1,98 @@
-using System;
+﻿using System;
 using System.Runtime.CompilerServices;
 
 namespace Raffinert.FuzzySharp.Utils;
 
 /// <summary>
-/// Myers/Hyyrö state for a pattern of 1–64 symbols. The score update is
-/// branch-free: its sign depends on the data and mispredicts on varying pairs.
+/// Myers/Hyyrö state for a pattern of 1–64 symbols. The loop keeps no score:
+/// the last column gives D[m][n] = n + (sum of VP) - (sum of VN). VP is kept
+/// as its two terms, VP = hnS | ~t: the loop is bound by the dependency chain
+/// from D0 to the next D0, and splitting PM &amp; VP over the terms and
+/// ~(D0 | VP) into ~D0 &amp; ~VP shortens it from eleven operations to nine.
 /// </summary>
 internal struct MyersWord
 {
-    private ulong _vp, _vn;
-    private readonly int _shift;
+    // Three fields, so the JIT keeps the state in registers.
+    private ulong _hnS, _t, _vn;
 
     public MyersWord(int length)
     {
-        _vp = length == 64 ? ulong.MaxValue : (1UL << length) - 1;
+        _hnS = Live(length);
+        _t = ~_hnS;
         _vn = 0;
-        _shift = length - 1;
     }
 
-    /// <summary>Advances one text symbol with its match mask; returns the score change.</summary>
+    private static ulong Live(int length) => length == 64 ? ulong.MaxValue : (1UL << length) - 1;
+
+    /// <summary>Advances one text symbol with its match mask.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Step(ulong pm)
+    public void Step(ulong pm)
     {
-        ulong vp = _vp, vn = _vn;
-        ulong x = pm | vn;
-        ulong d0 = (((x & vp) + vp) ^ vp) | x;
-        ulong hp = vn | ~(d0 | vp);
-        ulong hn = d0 & vp;
-        int delta = (int)((hp >> _shift) & 1) - (int)((hn >> _shift) & 1);
-        hp = (hp << 1) | 1;
-        hn <<= 1;
-        _vp = hn | ~(d0 | hp);
+        ulong hnS = _hnS, t = _t, vn = _vn;
+        ulong vp = hnS | ~t;
+        ulong u = (pm & hnS) | (pm & ~t);
+        ulong d0 = ((u + vp) ^ vp) | pm | vn;
+        ulong hp = vn | (t & ~hnS & ~d0);
+        _hnS = (d0 & vp) << 1;
+        hp = (hp << 1) + 1;
+        _t = d0 | hp;
         _vn = hp & d0;
-        return delta;
     }
+
+    /// <summary>The distance after <paramref name="textLength"/> steps for a pattern of <paramref name="length"/> symbols.</summary>
+    public readonly int Distance(int length, int textLength) =>
+        textLength + Polyfill.PopCount((_hnS | ~_t) & Live(length)) - Polyfill.PopCount(_vn & Live(length));
 }
 
-/// <summary>Myers/Hyyrö state for a pattern of 65–128 symbols, both words in registers.</summary>
+/// <summary>
+/// Myers' state for a pattern of 65–128 symbols, both words in registers. As
+/// in Myers (1999), the horizontal delta leaving word 0 enters word 1: a -1
+/// sets the lowest bit of its match mask, so no addition carry crosses. The
+/// distance is read from the last column, as in <see cref="MyersWord"/>.
+/// </summary>
 internal struct MyersTwoWords
 {
     private ulong _vp0, _vn0, _vp1, _vn1;
-    private readonly int _shift;
+    private readonly ulong _live1;
 
     public MyersTwoWords(int length)
     {
         _vp0 = ulong.MaxValue;
         _vn0 = 0;
-        _vp1 = length == 128 ? ulong.MaxValue : (1UL << (length - 64)) - 1;
+        _live1 = length == 128 ? ulong.MaxValue : (1UL << (length - 64)) - 1;
+        _vp1 = ulong.MaxValue;
         _vn1 = 0;
-        _shift = length - 65;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int Step(ulong pm0, ulong pm1)
+    public void Step(ulong pm0, ulong pm1)
     {
         ulong vp0 = _vp0, vn0 = _vn0, vp1 = _vp1, vn1 = _vn1;
 
-        ulong x0 = pm0 | vn0;
-        ulong u0 = x0 & vp0;
-        ulong sum0 = unchecked(vp0 + u0);
-        ulong carry = LongestCommonSubsequence.AddCarry(vp0, u0, sum0);
-        ulong d00 = (sum0 ^ vp0) | x0;
-        ulong hp0 = vn0 | ~(d00 | vp0);
-        ulong hn0 = d00 & vp0;
+        ulong xv = pm0 | vn0;
+        ulong xh = (((pm0 & vp0) + vp0) ^ vp0) | pm0;
+        ulong ph = vn0 | ~(xh | vp0);
+        ulong mh = vp0 & xh;
+        ulong hpMid = ph >> 63, hnMid = mh >> 63;
+        ph = (ph << 1) + 1;
+        mh <<= 1;
+        _vp0 = mh | ~(xv | ph);
+        _vn0 = ph & xv;
 
-        ulong x1 = pm1 | vn1;
-        ulong u1 = x1 & vp1;
-        ulong sum1 = unchecked(vp1 + u1 + carry);
-        ulong d01 = (sum1 ^ vp1) | x1;
-        ulong hp1 = vn1 | ~(d01 | vp1);
-        ulong hn1 = d01 & vp1;
-        int delta = (int)((hp1 >> _shift) & 1) - (int)((hn1 >> _shift) & 1);
-
-        // Word 0's outgoing bits shift into word 1.
-        ulong hp1In = (hp1 << 1) | (hp0 >> 63);
-        ulong hn1In = (hn1 << 1) | (hn0 >> 63);
-        hp0 = (hp0 << 1) | 1;
-        hn0 <<= 1;
-        _vp0 = hn0 | ~(d00 | hp0);
-        _vn0 = hp0 & d00;
-        _vp1 = hn1In | ~(d01 | hp1In);
-        _vn1 = hp1In & d01;
-        return delta;
+        xv = pm1 | vn1;
+        ulong eq = pm1 | hnMid;
+        xh = (((eq & vp1) + vp1) ^ vp1) | eq;
+        ph = vn1 | ~(xh | vp1);
+        mh = vp1 & xh;
+        ph = (ph << 1) | hpMid;
+        mh = (mh << 1) | hnMid;
+        _vp1 = mh | ~(xv | ph);
+        _vn1 = ph & xv;
     }
+
+    public readonly int Distance(int textLength) =>
+        textLength + Polyfill.PopCount(_vp0) - Polyfill.PopCount(_vn0)
+                   + Polyfill.PopCount(_vp1 & _live1) - Polyfill.PopCount(_vn1 & _live1);
 }
 
 /// <summary>
@@ -96,6 +105,7 @@ internal static class ShortCharLevenshtein
     internal const int MaxLength = 128;
 
     /// <summary>False for a non-ASCII pattern above 64 units, which keeps the vector path.</summary>
+    // The ASCII kernels check the pattern while they build its table and give -1 for any other symbol.
     internal static bool TryDistance<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> text, out int distance)
     {
         if (source.Length == 0)
@@ -104,47 +114,44 @@ internal static class ShortCharLevenshtein
             return true;
         }
 
-        bool ascii = true;
-        for (int i = 0; i < source.Length; i++)
-        {
-            if (PatternMatchVectorChar.At(source, i) >= 128)
-            {
-                ascii = false;
-                break;
-            }
-        }
-
+        // A pattern that starts outside ASCII skips the ASCII kernel, whose
+        // table is cleared on entry.
+        bool maybeAscii = PatternMatchVectorChar.At(source, 0) < 128;
         if (source.Length <= 64)
         {
-            distance = ascii ? OneWordAscii(source, text) : OneWordUnicode(source, text);
+            distance = maybeAscii ? OneWordAscii(source, text) : -1;
+            if (distance < 0) distance = OneWordUnicode(source, text);
             return true;
         }
 
-        if (ascii && source.Length <= MaxLength)
+        if (maybeAscii && source.Length <= MaxLength)
         {
             distance = TwoWordsAscii(source, text);
-            return true;
+            if (distance >= 0) return true;
         }
 
         distance = 0;
         return false;
     }
 
-    // The tables rely on localsinit zeroing the stackalloc (one native memzero),
-    // as SingleWordCharPattern.SimilarityAscii does.
+    // The distance is read from the last column at the end:
+    // D[m][n] = n + (sum of VP) - (sum of VN), so the loop keeps no score.
+    // The table relies on localsinit zeroing the stackalloc (one inline clear
+    // in the prolog), as SingleWordCharPattern.SimilarityAscii does.
     private static int OneWordAscii<T>(ReadOnlySpan<T> source, ReadOnlySpan<T> text)
     {
-        Span<ulong> masks = stackalloc ulong[128];
-        for (int i = 0; i < source.Length; i++) masks[PatternMatchVectorChar.At(source, i)] |= 1UL << i;
+        Span<ulong> masks = stackalloc ulong[129];
+        for (int i = 0; i < source.Length; i++)
+        {
+            char key = PatternMatchVectorChar.At(source, i);
+            if (key >= 128) return -1;
+            masks[key] |= 1UL << i;
+        }
 
         var state = new MyersWord(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
-        {
-            char symbol = PatternMatchVectorChar.At(text, i);
-            dist += state.Step(symbol < 128 ? masks[symbol] : 0);
-        }
-        return dist;
+            state.Step(masks[Math.Min(PatternMatchVectorChar.At(text, i), (char)128)]);
+        return state.Distance(source.Length, text.Length);
     }
 
     // Masks are cleared once and keys are read only for non-zero masks, as in
@@ -165,15 +172,14 @@ internal static class ShortCharLevenshtein
         }
 
         var state = new MyersWord(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
         {
             char symbol = PatternMatchVectorChar.At(text, i);
             int slot = SingleWordCharPattern.Hash(symbol);
             while (masks[slot] != 0 && keys[slot] != symbol) slot = (slot + 1) & 127;
-            dist += state.Step(masks[slot]);
+            state.Step(masks[slot]);
         }
-        return dist;
+        return state.Distance(source.Length, text.Length);
     }
 
     // masks[2 * key + word]
@@ -181,18 +187,21 @@ internal static class ShortCharLevenshtein
     {
         Span<ulong> masks = stackalloc ulong[2 * 128];
         for (int i = 0; i < source.Length; i++)
-            masks[2 * PatternMatchVectorChar.At(source, i) + (i >> 6)] |= 1UL << (i & 63);
+        {
+            char key = PatternMatchVectorChar.At(source, i);
+            if (key >= 128) return -1;
+            masks[2 * key + (i >> 6)] |= 1UL << (i & 63);
+        }
 
         var state = new MyersTwoWords(source.Length);
-        int dist = source.Length;
         for (int i = 0; i < text.Length; i++)
         {
             char symbol = PatternMatchVectorChar.At(text, i);
             if (symbol < 128)
-                dist += state.Step(masks[2 * symbol], masks[2 * symbol + 1]);
+                state.Step(masks[2 * symbol], masks[2 * symbol + 1]);
             else
-                dist += state.Step(0, 0);
+                state.Step(0, 0);
         }
-        return dist;
+        return state.Distance(text.Length);
     }
 }
