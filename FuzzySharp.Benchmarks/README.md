@@ -81,6 +81,20 @@ Linux x64 cloud VM, Intel Xeon 2.1 GHz with AVX-512, .NET 10, `DOTNET_TieredComp
 
 Up to 100 characters the kernels are the 7.0.0 ones, and this VM's BenchmarkDotNet errors (often ±20–50% at that size) are larger than any difference. A pinned A/B run (alternating builds, best of nine) gave: ASCII within ±5% (`Ratio` at 100 characters 3–10% slower in some runs, unexplained, as the kernel is unchanged); Cyrillic `Indel.Distance` 1.1–1.5 times faster and `Ratio`/`WeightedRatio` at 100 characters 1.25–1.35 times faster; mixed scripts within ±5%.
 
+Cached scorers ([CachedScorerBenchmarks.cs](CachedScorerBenchmarks.cs)): "create" builds a `CachedDefaultRatioScorer` or `Indel` instance, scores one choice and disposes it; "reuse" scores with one built in setup. The page index is rented from the array pool, so creation allocates 8 bytes more than 7.0.0 (two fields of the pattern vector) whatever the script. Errors are the current build's (99.9% interval relative to the mean):
+
+| Length | Alphabet | Ratio create 7.0.0 → now | alloc | Ratio reuse | Indel create | alloc | Indel reuse |
+|---:|---|---|---|---|---|---|---|
+| 16 | ASCII | 177 ns → 212 ns (0.84×, ±28%) | 168 B → 176 B | 42 ns → 32 ns (1.29×, ±21%) | 140 ns → 150 ns (0.93×, ±37%) | 80 B → 88 B | 27 ns → 26 ns (1.04×, ±34%) |
+| 16 | Cyrillic | 415 ns → 381 ns (1.09×, ±24%) | 168 B → 176 B | 52 ns → 48 ns (1.09×, ±15%) | 411 ns → 277 ns (1.48×, ±3%) | 80 B → 88 B | 57 ns → 43 ns (1.32×, ±17%) |
+| 16 | Mixed | 423 ns → 400 ns (1.06×, ±14%) | 168 B → 176 B | 62 ns → 65 ns (0.96×, ±19%) | 362 ns → 361 ns (1.00×, ±12%) | 80 B → 88 B | 52 ns → 51 ns (1.02×, ±4%) |
+| 100 | ASCII | 692 ns → 788 ns (0.88×, ±36%) | 168 B → 176 B | 237 ns → 208 ns (1.14×, ±2%) | 747 ns → 682 ns (1.10×, ±42%) | 80 B → 88 B | 355 ns → 253 ns (1.41×, ±29%) |
+| 100 | Cyrillic | 1,483 ns → 1,209 ns (1.23×, ±46%) | 168 B → 176 B | 465 ns → 429 ns (1.08×, ±40%) | 2,089 ns → 1,139 ns (1.83×, ±23%) | 80 B → 88 B | 615 ns → 375 ns (1.64×, ±20%) |
+| 100 | Mixed | 1,162 ns → 1,523 ns (0.76×, ±34%) | 168 B → 176 B | 528 ns → 482 ns (1.10×, ±20%) | 1,734 ns → 1,049 ns (1.65×, ±10%) | 80 B → 88 B | 397 ns → 302 ns (1.31×, ±3%) |
+| 512 | ASCII | 9,209 ns → 5,873 ns (1.57×, ±37%) | 168 B → 176 B | 7,962 ns → 4,251 ns (1.87×, ±49%) | 10.63 μs → 4,777 ns (2.23×, ±5%) | 80 B → 88 B | 7,157 ns → 4,925 ns (1.45×, ±21%) |
+| 512 | Cyrillic | 18.62 μs → 9,394 ns (1.98×, ±14%) | 168 B → 176 B | 9,775 ns → 5,598 ns (1.75×, ±22%) | 15.76 μs → 9,684 ns (1.63×, ±10%) | 80 B → 88 B | 7,998 ns → 5,405 ns (1.48×, ±40%) |
+| 512 | Mixed | 12.65 μs → 11.94 μs (1.06×, ±13%) | 168 B → 176 B | 8,197 ns → 5,070 ns (1.62×, ±19%) | 13.80 μs → 11.01 μs (1.25×, ±23%) | 80 B → 88 B | 7,459 ns → 6,398 ns (1.17×, ±20%) |
+
 Reproduce from the repository root (baseline as in the Lodestar section):
 
 ```bash

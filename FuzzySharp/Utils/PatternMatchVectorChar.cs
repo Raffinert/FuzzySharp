@@ -27,6 +27,9 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     // single-script pattern finds a foreign key absent at once. -1: no key yet.
     private ushort[] _pageIndex;
     private int _page;
+    // A reused one-off vector (RentOneOff) owns its page index across uses;
+    // other vectors rent it, so a cached scorer allocates nothing for it.
+    private bool _ownsPageIndex;
     private const int InitialSlotCount = 64;
 
     private ulong[] _fixedData; // Single table: [asciiMasks (256*blocks) | asciiPresence (4) | zeroMask (blocks)]
@@ -119,8 +122,10 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
         }
 
         if (vector == null)
-            return new PatternMatchVectorChar(length, EstimatedNonLatinSymbols(length), blocks);
-        vector.Initialize(length, EstimatedNonLatinSymbols(length), blocks, threadCacheAllowed: true);
+            vector = new PatternMatchVectorChar(length, EstimatedNonLatinSymbols(length), blocks);
+        else
+            vector.Initialize(length, EstimatedNonLatinSymbols(length), blocks, threadCacheAllowed: true);
+        vector._ownsPageIndex = true;
         return vector;
     }
 
@@ -355,9 +360,10 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     private void InitializeNonAsciiStorage()
     {
         _buffer = _pool.Rent(_capacity * _blocks);
-        // Kept with the vector across reuse (RentOneOff): renting it per
-        // pattern cost more than clearing it.
-        _pageIndex ??= new ushort[256];
+        // A reused one-off vector keeps its own: renting it per call cost more
+        // than clearing it.
+        if (_pageIndex == null)
+            _pageIndex = _ownsPageIndex ? new ushort[256] : ArrayPool<ushort>.Shared.Rent(256);
         Array.Clear(_pageIndex, 0, 256);
     }
 
@@ -758,6 +764,11 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
 
         if (_slots != null) ArrayPool<uint>.Shared.Return(_slots);
         if (_buffer != null) _pool.Return(_buffer);
+        if (_pageIndex != null && !_ownsPageIndex)
+        {
+            ArrayPool<ushort>.Shared.Return(_pageIndex);
+            _pageIndex = null;
+        }
 
         // A disposed vector may stay cached for reuse (RentOneOff); holding the
         // returned arrays would keep a large pooled table alive after the pool
