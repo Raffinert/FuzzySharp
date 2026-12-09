@@ -506,6 +506,9 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
     {
         if (_disposed) throw new ObjectDisposedException(nameof(PatternMatchVectorChar));
         if (Length == 0) return 0;
+#if NET8_0_OR_GREATER
+        if (UseLaneGroupLcs && text.Length > 0) return BlockedSimilarity(text);
+#endif
 
         ulong[] data = _fixedData;
         int blocks = _blocks;
@@ -559,9 +562,6 @@ internal sealed partial class PatternMatchVectorChar : IPatternMatchVectorImpl<c
             return Polyfill.PopCount(~s0) + Polyfill.PopCount(~s1 & lastMask);
         }
 
-#if NET8_0_OR_GREATER
-        if (UseLaneGroupLcs && text.Length > 0) return BlockedSimilarity(text);
-#endif
 
         ulong[] rented = blocks > 64 ? ArrayPool<ulong>.Shared.Rent(blocks) : null;
         Span<ulong> state = rented == null ? stackalloc ulong[blocks] : rented.AsSpan(0, blocks);

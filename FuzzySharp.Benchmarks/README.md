@@ -59,6 +59,35 @@ dotnet FuzzySharp.Benchmarks/bin/Release/net10.0/FuzzySharp.Benchmarks.dll --fil
   --affinity 2 --envVars DOTNET_TieredCompilation:0 --iterationCount 7 --iterationTime 200 --warmupCount 5 --launchCount 2 --outliers DontRemove
 ```
 
+## Indel-based scorers on long texts (7.0.1)
+
+[IndelRegressionBenchmarks.cs](IndelRegressionBenchmarks.cs) times `Fuzz.Ratio`, `Fuzz.PartialRatio` (needle: the middle half of the first string), `Indel.Distance` and `Fuzz.WeightedRatio` against the 7.0.0 alias build. Pairs change about one symbol in ten; ASCII uses 26 letters, Cyrillic the 33 Ukrainian ones, and "Mixed" draws from Latin, Cyrillic, Greek and CJK, so non-Latin-1 symbols span several pages. Setup checks equal scores in both builds.
+
+What changed:
+
+- **LCS in skewed lane groups.** Patterns of six or more words (more than 320 characters) run Hyyrö's LCS recurrence column-wise, like the Levenshtein kernel: lane k holds word b + k at text position t - k and adds the carry that lane k - 1 produced a step earlier, so only a carry bit per position passes between groups. A cutoff band covering more than three fifths of the words runs the same exact recurrence.
+- **Page index first.** Non-Latin-1 symbols on the page of the pattern's first such symbol are found through the page index; the hash table is allocated only when a symbol from another page appears.
+
+Linux x64 cloud VM, Intel Xeon 2.1 GHz with AVX-512, .NET 10, `DOTNET_TieredCompilation=0`:
+
+| Length | Alphabet | Ratio 7.0.0 → now | PartialRatio | Indel.Distance | WeightedRatio |
+|---:|---|---|---|---|---|
+| 512 | ASCII | 7,856 ns → 7,002 ns (1.12×) | 22.0 μs → 17.9 μs (1.23×) | 6,398 ns → 4,744 ns (1.35×) | 9,022 ns → 6,145 ns (1.47×) |
+| 512 | Cyrillic | 10.4 μs → 6,445 ns (1.61×) | 29.9 μs → 27.6 μs (1.08×) | 10.8 μs → 6,231 ns (1.74×) | 15.9 μs → 8,701 ns (1.83×) |
+| 512 | Mixed | 8,897 ns → 7,283 ns (1.22×) | 25.9 μs → 23.7 μs (1.09×) | 9,507 ns → 7,756 ns (1.23×) | 11.9 μs → 10.2 μs (1.17×) |
+| 4000 | ASCII | 340.1 μs → 160.0 μs (2.13×) | 2,401.1 μs → 1,214.1 μs (1.98×) | 365.2 μs → 183.2 μs (1.99×) | 375.4 μs → 171.5 μs (2.19×) |
+| 4000 | Cyrillic | 396.5 μs → 178.7 μs (2.22×) | 2,882.2 μs → 1,650.2 μs (1.75×) | 452.6 μs → 188.6 μs (2.40×) | 449.8 μs → 202.3 μs (2.22×) |
+| 4000 | Mixed | 389.6 μs → 205.4 μs (1.90×) | 2,588.7 μs → 1,377.1 μs (1.88×) | 418.5 μs → 184.9 μs (2.26×) | 471.5 μs → 227.2 μs (2.08×) |
+
+Up to 100 characters the kernels are the 7.0.0 ones, and this VM's BenchmarkDotNet errors (often ±20–50% at that size) are larger than any difference. A pinned A/B run (alternating builds, best of nine) gave: ASCII within ±5% (`Ratio` at 100 characters 3–10% slower in some runs, unexplained, as the kernel is unchanged); Cyrillic `Indel.Distance` 1.1–1.5 times faster and `Ratio`/`WeightedRatio` at 100 characters 1.25–1.35 times faster; mixed scripts within ±5%.
+
+Reproduce from the repository root (baseline as in the Lodestar section):
+
+```bash
+dotnet FuzzySharp.Benchmarks/bin/Release/net10.0/FuzzySharp.Benchmarks.dll --filter '*IndelRegressionBenchmarks*' \
+  --envVars DOTNET_TieredCompilation:0 --iterationCount 8 --iterationTime 150 --warmupCount 3 --launchCount 1 --outliers DontRemove
+```
+
 ## Jaro, Jaro-Winkler and Hamming (7.0.0)
 
 Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565](https://github.com/Raffinert/FuzzySharp/commit/eccb565), built under a renamed assembly; **Latest** is this branch. Setup throws unless both return the same sums. Times are mean per pair, same host and settings as the sections below. Plan for the next steps: [docs/performance-plan.md](../docs/performance-plan.md).
