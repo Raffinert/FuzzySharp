@@ -560,19 +560,19 @@ Fuzz.Ratio("new york mets", "NEW YORK METS", StringPreprocessor.Full);
 
 The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch.
 
-Measured on **2026-12-08** with Raffinert.FuzzySharp 7.0.1 and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0): BenchmarkDotNet 0.15.8, Release, .NET 10.0.15 / SDK 10.0.115, Ubuntu 24.04 cloud VM, Intel Xeon 2.10 GHz (4 cores, AVX-512), pinned to one core (logical CPU 1), tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed. This shared host is slower than the desktop of the earlier Classic measurement, so compare the ratios rather than the absolute times.
+Measured on **2026-12-09** with Raffinert.FuzzySharp 7.0.1 ([PR 42](https://github.com/Raffinert/FuzzySharp/pull/42)) and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0) on the maintainer's machine: BenchmarkDotNet 0.15.8, Release, tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed.
 
-| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Allocated   | Alloc Ratio |
-|--------------------- |-----------:|----------:|----------:|------:|-----------:|------------:|------------:|
-| NaiveDp              | 342.017 ms | 20.5365 ms | 18.2051 ms |  1.00 |  2000.0000 | 275312720 B |       1.000 |
-| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 208.600 ms | 2.7104 ms | 2.4027 ms |  0.61 |          - |   1545632 B |       0.006 |
-| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) | 188.179 ms | 11.6875 ms | 10.3607 ms |  0.55 |          - |     33928 B |       0.000 |
-| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |  24.699 ms | 3.9175 ms | 3.4727 ms |  0.07 |          - |           - |       0.000 |
-| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   3.578 ms | 0.0924 ms | 0.0819 ms |  0.010 |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   2.399 ms | 0.0971 ms | 0.0861 ms |  0.007 |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   1.753 ms | 0.0041 ms | 0.0036 ms |  0.005 |          - |      2240 B |       0.000 |
+| Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
+|--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
+| NaiveDp              | 154.826 ms | 6.8762 ms | 6.0956 ms |  1.00 | 14000.0000 | 12000.0000 | 275312720 B |       1.000 |
+| [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) | 106.457 ms | 1.2670 ms | 1.1232 ms |  0.69 |          - |          - |   1545632 B |       0.006 |
+| [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  96.861 ms | 0.9972 ms | 0.8840 ms |  0.63 |          - |          - |     33928 B |       0.000 |
+| [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.202 ms | 0.3327 ms | 0.2949 ms |  0.053 |          - |          - |           - |       0.000 |
+| [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.739 ms | 0.0190 ms | 0.0169 ms |  0.011 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.120 ms | 0.0148 ms | 0.0131 ms |  0.007 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   0.914 ms | 0.0097 ms | 0.0086 ms |  0.006 |          - |          - |      2240 B |       0.000 |
 
-The static API is 1.49 times faster than Lodestar.Text on this workload and one instance per source word 2.04 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
+The static API is 1.55 times faster than Lodestar.Text on this workload and one instance per source word 1.90 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
