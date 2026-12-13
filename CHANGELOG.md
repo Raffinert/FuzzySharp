@@ -174,12 +174,12 @@ Fix critical issue with strings that contain more than 64 unique characters. The
 *Partial Ratio Accuracy and Performance Update*
 
 - **Fixes multiple bugs in the Partial Ratio implementation.** In earlier versions, `Fuzz.PartialRatio` could return suboptimal scores in certain cases (for example, when a short string appeared multiple times in a longer string, it didn't always pick the highest scoring match).
-- **Performance Optimizations:** All distance calculations were rewritten to use bit-parallel algorithms. Additionally, the `Levenshtein.Instance`, `Indel.Instance` and `LongestCommonSequence.Instance` classes may help get max speedup — see [BenchmarkAll.FuzzySharpDistanceFrom](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/BenchmarkAll.cs#L213).
+- **Performance Optimizations:** All distance calculations were rewritten to use bit-parallel algorithms. Additionally, the `Levenshtein.Instance`, `Indel.Instance` and `LongestCommonSequence.Instance` classes may help get max speedup — see [BenchmarkAll.FuzzySharpDistanceFrom](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/BenchmarkAll.cs#L213).
 - Bit-parallel implementations are highly borrowed from the MIT-licensed Python library [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz).
 
 ## v2.0.3
 
-Accent to performance and allocations. See [Benchmark](https://github.com/Raffinert/FuzzySharp/blob/dc2b858dc4cc56d8cdf26411904e255a019b0549/FuzzySharp.Benchmarks/BenchmarkDotNet.Artifacts/results/Raffinert.FuzzySharp.Benchmarks.BenchmarkAll-report-github.md).
+Accent to performance and allocations. See [Benchmark](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/dc2b858dc4cc56d8cdf26411904e255a019b0549/FuzzySharp.Benchmarks/BenchmarkDotNet.Artifacts/results/Raffinert.FuzzySharp.Benchmarks.BenchmarkAll-report-github.md).
 Support local languages more naturally (removed regexps "a-zA-Z"). All regexps were replaced with string manipulations (fixes [PR!7](https://github.com/JakeBayer/FuzzySharp/pull/7)).
 Extra performance improvement, reused approach [Dmitry Sushchevsky](https://github.com/blowin) — see [PR!42](https://github.com/JakeBayer/FuzzySharp/pull/42).
 Implemented new `Process.ExtractAll` method, see [Issue!46](https://github.com/JakeBayer/FuzzySharp/issues/46).

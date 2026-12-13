@@ -23,7 +23,7 @@ See [extraction and caching](extraction.md) for examples and [distance API cutof
 
 The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch.
 
-Measured on **2026-12-09** with Raffinert.FuzzySharp 7.0.1 ([PR 42](https://github.com/Raffinert/FuzzySharp/pull/42)) and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0) on the maintainer's machine: BenchmarkDotNet 0.15.8, Release, tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed.
+Measured on **2026-12-09** with Raffinert.FuzzySharp 7.0.1 ([PR 42](https://github.com/Raffinert/Raffinert.FuzzySharp/pull/42)) and Lodestar.Text 0.7.0 (the dependency of Lodestar.Fuzzy 0.5.0) on the maintainer's machine: BenchmarkDotNet 0.15.8, Release, tiered compilation disabled, two launches of five warmups and seven 200 ms iterations, no outliers removed.
 
 | Method               | Mean       | Error     | StdDev    | Ratio | Gen0       | Gen1       | Allocated   | Alloc Ratio |
 |--------------------- |-----------:|----------:|----------:|------:|-----------:|-----------:|------------:|------------:|
@@ -32,12 +32,12 @@ Measured on **2026-12-09** with Raffinert.FuzzySharp 7.0.1 ([PR 42](https://gith
 | [Fastenshtein](https://github.com/DanHarltey/Fastenshtein) |  96.861 ms | 0.9972 ms | 0.8840 ms |  0.63 |          - |          - |     33928 B |       0.000 |
 | [Quickenshtein](https://github.com/Turnerj/Quickenshtein) |   8.202 ms | 0.3327 ms | 0.2949 ms |  0.053 |          - |          - |           - |       0.000 |
 | [Lodestar.Text](https://github.com/CyrilB1531/lodestar) |   1.739 ms | 0.0190 ms | 0.0169 ms |  0.011 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.120 ms | 0.0148 ms | 0.0131 ms |  0.007 |          - |          - |           - |       0.000 |
-| [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   0.914 ms | 0.0097 ms | 0.0086 ms |  0.006 |          - |          - |      2240 B |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/Raffinert.FuzzySharp) (static) |   1.120 ms | 0.0148 ms | 0.0131 ms |  0.007 |          - |          - |           - |       0.000 |
+| [Raffinert.FuzzySharp](https://github.com/Raffinert/Raffinert.FuzzySharp) |   0.914 ms | 0.0097 ms | 0.0086 ms |  0.006 |          - |          - |      2240 B |       0.000 |
 
-The static API is 1.55 times faster than Lodestar.Text on this workload and one instance per source word 1.90 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ with supported AVX hardware (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
+The static API is 1.55 times faster than Lodestar.Text on this workload and one instance per source word 1.90 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ with supported AVX hardware (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
 
-See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
+See [benchmark results and reproduction instructions](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
 ### Linear-time Jaro
 
@@ -54,4 +54,4 @@ The same 20 pairs per length (half a text and a copy with 2% edits, half two unr
 | 10,000 | Jaro | 408 μs | 54 μs | 7.6× |
 | 10,000 | Jaro-Winkler | 409 μs | 51 μs | 8.1× |
 
-The C++ program and the steps to rerun it are in the [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md). This comparison is for single pairs; RapidFuzz's SIMD batch scorer (`process.cdist` over many short strings) was not measured.
+The C++ program and the steps to rerun it are in the [benchmarks README](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md). This comparison is for single pairs; RapidFuzz's SIMD batch scorer (`process.cdist` over many short strings) was not measured.

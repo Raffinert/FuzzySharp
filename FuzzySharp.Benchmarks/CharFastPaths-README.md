@@ -1,7 +1,7 @@
 # Character scoring fast paths (6.0.4)
 
 Compares this version with Raffinert.FuzzySharp 6.0.3 (sources at
-[`ac2e0a2`](https://github.com/Raffinert/FuzzySharp/commit/ac2e0a280bbed232174c38f18c8ed1df36ecc7bf),
+[`ac2e0a2`](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/ac2e0a280bbed232174c38f18c8ed1df36ecc7bf),
 "Before") and with Lodestar.Fuzzy 0.5.0 from NuGet. Before every timing run the
 runner checks all 388 scores of the matrix: exactly against Before and within
 `1e-9` against Lodestar.

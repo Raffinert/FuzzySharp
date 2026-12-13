@@ -104,7 +104,7 @@ dotnet FuzzySharp.Benchmarks/bin/Release/net10.0/FuzzySharp.Benchmarks.dll --fil
 
 ## Jaro, Jaro-Winkler and Hamming (7.0.0)
 
-Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565](https://github.com/Raffinert/FuzzySharp/commit/eccb565), built under a renamed assembly; **Latest** is this branch. Setup throws unless both return the same sums. Times are mean per pair, same host and settings as the sections below. Plan for the next steps: [docs/performance-plan.md](../docs/performance-plan.md).
+Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/eccb565), built under a renamed assembly; **Latest** is this branch. Setup throws unless both return the same sums. Times are mean per pair, same host and settings as the sections below. Plan for the next steps: [docs/performance-plan.md](../docs/performance-plan.md).
 
 **Jaro and Jaro-Winkler** ([JaroBenchmarks.cs](JaroBenchmarks.cs)). Inputs over 64 elements used to look for each match by scanning the window, O(m · window). They now index the positions of each symbol (`next[]` chains and a pointer per symbol): both window edges only move forward, so each pointer skips positions left of the window once and the matching is O(m + n). Up to 64 elements the 64-bit mask kernel is unchanged. Pairs: half a text and a copy with 2% character edits, half two unrelated texts.
 
@@ -117,7 +117,7 @@ Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565
 | 10,000 | Jaro | 18.3 ms | 0.064 ms | 0.0035 |
 | 10,000 | Jaro-Winkler | 17.5 ms | 0.063 ms | 0.0036 |
 
-**Position index without id buffers.** The index now uses chars up to 255 as direct indexes and no longer stores a symbol id for every element of each input (`idsOfP`, `symbolOfT`); other symbols still go through a dictionary. Same benchmark, Before = [374d75a](https://github.com/Raffinert/FuzzySharp/commit/374d75a):
+**Position index without id buffers.** The index now uses chars up to 255 as direct indexes and no longer stores a symbol id for every element of each input (`idsOfP`, `symbolOfT`); other symbols still go through a dictionary. Same benchmark, Before = [374d75a](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/374d75a):
 
 | Length | Metric | Before | Latest | Latest / Before |
 | ---: | --- | ---: | ---: | ---: |
@@ -143,7 +143,7 @@ Measured on **2026-12-05**. **Before** is the first 7.0 implementation, [eccb565
 
 Building the index is O(m) and cheap next to the matching, which reads every choice anyway, so caching saves 7–26%. Most of a pair's time is the matching loop over the choice.
 
-**Single-word Jaro for a text of any length** ([ShortJaroBenchmarks.cs](ShortJaroBenchmarks.cs)). The 64-bit mask kernel only needs the query to fit in one word. A text of any length has at most 64 matches, so the kernel keeps the mask of each matched text element instead of a bit per text position. The transposition count then needs no second lookup, and matching stops once no free query position is left at or right of the window start. A cached query of up to 64 chars no longer builds a position index. The query has 10 to 64 chars; the text is as long ("same") or ten times longer ("x10"); half the texts start with an edited copy of the query. Before = [7711eb1](https://github.com/Raffinert/FuzzySharp/commit/7711eb1); times are per pair.
+**Single-word Jaro for a text of any length** ([ShortJaroBenchmarks.cs](ShortJaroBenchmarks.cs)). The 64-bit mask kernel only needs the query to fit in one word. A text of any length has at most 64 matches, so the kernel keeps the mask of each matched text element instead of a bit per text position. The transposition count then needs no second lookup, and matching stops once no free query position is left at or right of the window start. A cached query of up to 64 chars no longer builds a position index. The query has 10 to 64 chars; the text is as long ("same") or ten times longer ("x10"); half the texts start with an edited copy of the query. Before = [7711eb1](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/7711eb1); times are per pair.
 
 | Query | Text | Mode | Before | Latest | Latest / Before |
 | ---: | --- | --- | ---: | ---: | ---: |
@@ -160,9 +160,9 @@ Building the index is O(m) and cheap next to the matching, which reads every cho
 | 64 | x10 | Static | 1,466 ns | 1,111 ns | 0.76 |
 | 64 | x10 | Cached | 1,934 ns | 963 ns | 0.50 |
 
-Swapping the arguments of the static API so that the shorter input is the pattern (Jaro is symmetric; a test checks both orders on 20,000 pairs with repeated characters) was measured with the `StaticReversed` mode against [924165f](https://github.com/Raffinert/FuzzySharp/commit/924165f) and not kept. With a 10-char query and a 100-char first argument it took 0.80 of the time, but with 40 and 64 chars it took 1.15 and 1.05. When the long string comes first, the position index over it is as cheap as the mask kernel over the long text.
+Swapping the arguments of the static API so that the shorter input is the pattern (Jaro is symmetric; a test checks both orders on 20,000 pairs with repeated characters) was measured with the `StaticReversed` mode against [924165f](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/924165f) and not kept. With a 10-char query and a 100-char first argument it took 0.80 of the time, but with 40 and 64 chars it took 1.15 and 1.05. When the long string comes first, the position index over it is as cheap as the mask kernel over the long text.
 
-**Jaro with a cutoff: positional filter and transposition limit** ([JaroCutoffBenchmarks.cs](JaroCutoffBenchmarks.cs)), after [Joining Large String Collections with Jaro-Winkler Similarity](https://arxiv.org/abs/2610.23652) (SIGMOD 2027). With a cutoff, matching stops as soon as the matches so far plus the remaining text elements are fewer than m_min, the fewest matches that can still reach the cutoff. The transposition count stops once it exceeds the most the cutoff allows for the matches found. Both limits are found by searching around the closed form, (3τ − 1)·n1·n2 / (n1 + n2) for m_min, with the same predicates that decide the result, so rounding cannot drop a pair. For Jaro-Winkler, τ is the Jaro score that the prefix boost needs. Without a cutoff the kernels run the unchanged loops. The query is matched against 1,000 choices of the same length: a tenth are edited copies, the rest unrelated texts. Before = [a507d91](https://github.com/Raffinert/FuzzySharp/commit/a507d91); times are per pair, Jaro-Winkler.
+**Jaro with a cutoff: positional filter and transposition limit** ([JaroCutoffBenchmarks.cs](JaroCutoffBenchmarks.cs)), after [Joining Large String Collections with Jaro-Winkler Similarity](https://arxiv.org/abs/2610.23652) (SIGMOD 2027). With a cutoff, matching stops as soon as the matches so far plus the remaining text elements are fewer than m_min, the fewest matches that can still reach the cutoff. The transposition count stops once it exceeds the most the cutoff allows for the matches found. Both limits are found by searching around the closed form, (3τ − 1)·n1·n2 / (n1 + n2) for m_min, with the same predicates that decide the result, so rounding cannot drop a pair. For Jaro-Winkler, τ is the Jaro score that the prefix boost needs. Without a cutoff the kernels run the unchanged loops. The query is matched against 1,000 choices of the same length: a tenth are edited copies, the rest unrelated texts. Before = [a507d91](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/a507d91); times are per pair, Jaro-Winkler.
 
 | Length | Cutoff | Mode | Before | Latest | Latest / Before |
 | ---: | ---: | --- | ---: | ---: | ---: |
@@ -183,7 +183,7 @@ A first version that checked the limits inside the same loops made the position 
 
 **Jaro against RapidFuzz C++** ([RapidFuzzComparison/jaro_bench.cpp](RapidFuzzComparison/jaro_bench.cpp)). The table is in the main README under Performance. To rerun: `dotnet run -c Release --project FuzzySharp.Benchmarks -- --dump-jaro-pairs <dir>` writes the JaroBenchmarks pairs and prints FuzzySharp's sums. Then clone [rapidfuzz-cpp](https://github.com/rapidfuzz/rapidfuzz-cpp), build with `g++ -O3 -march=native -std=c++17 -I rapidfuzz-cpp FuzzySharp.Benchmarks/RapidFuzzComparison/jaro_bench.cpp -o jaro_bench` and run `./jaro_bench <dir>`. It prints RapidFuzz's sums, which must equal FuzzySharp's, and the median time per pair over 15 runs. Compare it with the `Latest` rows of `--filter "*.JaroBenchmarks*"`.
 
-**Levenshtein with a small cutoff** ([LevenshteinCutoffBenchmarks.cs](LevenshteinCutoffBenchmarks.cs)). A cutoff k of 3 or less runs mbleven: after trimming the common affix, every edit script of at most k operations is tried directly, with no pattern vector. A cutoff up to 31 on a pattern longer than 64 chars runs Hyyrö's small band: the 2k + 1 band cells fit in one `ulong` that slides along the diagonal, reading the match mask as a 64-bit window across pattern words, and the walk stops once the score cannot come back under k. Pairs: half a text and a copy with max(1, k/2) edits, half two unrelated texts. Before = [36d4cbb](https://github.com/Raffinert/FuzzySharp/commit/36d4cbb); times are per pair.
+**Levenshtein with a small cutoff** ([LevenshteinCutoffBenchmarks.cs](LevenshteinCutoffBenchmarks.cs)). A cutoff k of 3 or less runs mbleven: after trimming the common affix, every edit script of at most k operations is tried directly, with no pattern vector. A cutoff up to 31 on a pattern longer than 64 chars runs Hyyrö's small band: the 2k + 1 band cells fit in one `ulong` that slides along the diagonal, reading the match mask as a 64-bit window across pattern words, and the walk stops once the score cannot come back under k. Pairs: half a text and a copy with max(1, k/2) edits, half two unrelated texts. Before = [36d4cbb](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/36d4cbb); times are per pair.
 
 | Length | k | Before | Latest | Latest / Before |
 | ---: | ---: | ---: | ---: | ---: |
@@ -251,7 +251,7 @@ Measured on **2026-12-05**. `Process.Cdist(queries, choices, …)` returns the `
 
 Measured on **2026-12-05**. A cutoff on `Ratio`, `Indel.Distance` or `LongestCommonSubsequence.Similarity` is turned into a minimum LCS length, and a cutoff on the `Levenshtein` distance, similarity or normalized APIs into a maximum distance. For patterns of three or more 64-bit words, each text row then updates only the words inside the Ukkonen band that every qualifying alignment lies in, instead of the whole pattern. Cutoffs on ratios and normalized scores are converted with the same floating-point steps as the result, so no pair crosses the cutoff by rounding. Source: [BandedLcsBenchmarks.cs](BandedLcsBenchmarks.cs).
 
-**Latest** is this branch. **Before** is the same branch without the bands, [d84144b](https://github.com/Raffinert/FuzzySharp/commit/d84144b), built under a renamed assembly. Setup throws unless both return the same sums of scores and distances and the same `ExtractOne` winners.
+**Latest** is this branch. **Before** is the same branch without the bands, [d84144b](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/d84144b), built under a renamed assembly. Setup throws unless both return the same sums of scores and distances and the same `ExtractOne` winners.
 
 The workload is 100 texts of the given length built from a 52-word vocabulary. Each operation runs 10 queries, each a copy of a random text with about 2% of its words replaced, inserted or deleted, and scores the query against all 100 texts: `Fuzz.Ratio(query, text, 90)`, `Indel.Distance` and `Levenshtein.Distance` with a maximum of 5% of the query length, and `Levenshtein.NormalizedSimilarity` with cutoff 0.9. `ExtractOne` uses `DefaultRatioScorer`, whose bound is the best score so far. Times are mean per query, with the 99.9% confidence half-width. Same host and settings as the next section.
 
@@ -283,7 +283,7 @@ Reproduce as in the next section, with `git worktree add /tmp/fuzzysharp-base d8
 
 Measured on **2026-12-05**. `ExtractOne`, `ExtractTop` and `ExtractAll` now pass the score a candidate must beat to the built-in `WeightedRatio` and `Ratio` scorers: the cutoff, then the current best for `ExtractOne`, and the lowest kept score once the `ExtractTop` heap is full. The scorers skip the partial and token parts, or the whole pair, when exact upper bounds cannot exceed that score. Source: [ExtractionCutoffBenchmarks.cs](ExtractionCutoffBenchmarks.cs).
 
-**Latest** is this branch. **Before** is master at [851f4ec](https://github.com/Raffinert/FuzzySharp/commit/851f4ec) (6.0.4), built under a renamed assembly. Setup throws unless both return the same winners, scores, top-5 lists and match counts for every query.
+**Latest** is this branch. **Before** is master at [851f4ec](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/851f4ec) (6.0.4), built under a renamed assembly. Setup throws unless both return the same winners, scores, top-5 lists and match counts for every query.
 
 The workload is random multi-word names (2–5 words from a 100-word vocabulary). Each operation runs 10 queries: half are new names, half are copies of a choice with two single-character edits. Times are mean per query, with the 99.9% confidence half-width.
 
@@ -323,11 +323,11 @@ Without `FuzzySharpPerformanceBaseline`, only the `Latest` rows run.
 
 ## Measured build versus Classic
 
-Measured on **2026-11-29**. **Measured build** is Raffinert.FuzzySharp 6.0.4 built from [feccdde](https://github.com/Raffinert/FuzzySharp/commit/feccdde) (the character scoring fast paths branch). **Classic** is the original [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) **2.0.2** NuGet package. Every pair uses the same benchmark input. Speedup is `Classic mean / measured mean`.
+Measured on **2026-11-29**. **Measured build** is Raffinert.FuzzySharp 6.0.4 built from [feccdde](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/feccdde) (the character scoring fast paths branch). **Classic** is the original [FuzzySharp](https://github.com/JakeBayer/FuzzySharp) **2.0.2** NuGet package. Every pair uses the same benchmark input. Speedup is `Classic mean / measured mean`.
 
 BenchmarkDotNet 0.15.8 ran the workloads in isolated processes with `MemoryDiagnoser`: two launches, six warmups and ten measured iterations per launch, 300 ms target iteration time, and no outlier removal. Host: Windows 11 (10.0.26300.9974), Intel Core Ultra 9 275HX, 24 physical/logical cores, .NET SDK 11.0.100, .NET 10.0.15 x64 RyuJIT. Sequential methods run on logical CPU 10, a P-core (affinity mask `1024`); parallel extraction methods use P-cores 10–13 (mask `15360`). Core classes were checked through [Windows CPU Set Information](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_cpu_set_information). `DOTNET_TieredCompilation=0` disables JIT tier transitions and dynamic PGO, selecting optimized code from startup. This is an explicitly controlled JIT configuration rather than the runtime default. Temperature and background load were not recorded.
 
-These tables replace the 2026-11-28 snapshot of [e60e993](https://github.com/Raffinert/FuzzySharp/commit/e60e99337b6ae3d05153a66ce41dbed68598e470), measured with the same profile; every Classic row moved by less than 2% between the two runs. `±` denotes BenchmarkDotNet's 99.9% confidence-interval half-width.
+These tables replace the 2026-11-28 snapshot of [e60e993](https://github.com/Raffinert/Raffinert.FuzzySharp/commit/e60e99337b6ae3d05153a66ce41dbed68598e470), measured with the same profile; every Classic row moved by less than 2% between the two runs. `±` denotes BenchmarkDotNet's 99.9% confidence-interval half-width.
 
 ### Scoring
 
@@ -404,7 +404,7 @@ The large-word workload generates 20 words with seed 37 and lengths in `[3, 1024
 | Raffinert.FuzzySharp (static) |   1.822 ms | 0.0029 ms | 0.0033 ms |  0.01 |          - |          - |           - |       0.000 |
 | Raffinert.FuzzySharp |   1.693 ms | 0.0027 ms | 0.0031 ms |  0.01 |          - |          - |      2080 B |       0.000 |
 
-Small-word and normal-word benchmark sources cover maximum generated lengths of 64 and 128 respectively (exclusive) and include the same Lodestar.Text and static rows; they are not part of these tables. Distance implementations: [FuzzySharp](https://github.com/JakeBayer/FuzzySharp), [Fastenshtein](https://github.com/DanHarltey/Fastenshtein), [Quickenshtein](https://github.com/Turnerj/Quickenshtein), [Lodestar.Text](https://github.com/CyrilB1531/lodestar) and [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp).
+Small-word and normal-word benchmark sources cover maximum generated lengths of 64 and 128 respectively (exclusive) and include the same Lodestar.Text and static rows; they are not part of these tables. Distance implementations: [FuzzySharp](https://github.com/JakeBayer/FuzzySharp), [Fastenshtein](https://github.com/DanHarltey/Fastenshtein), [Quickenshtein](https://github.com/Turnerj/Quickenshtein), [Lodestar.Text](https://github.com/CyrilB1531/lodestar) and [Raffinert.FuzzySharp](https://github.com/Raffinert/Raffinert.FuzzySharp).
 
 ### Scope and reports
 
