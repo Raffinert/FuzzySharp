@@ -43,8 +43,8 @@ Use Raffinert.FuzzySharp when you need to:
 - [Using Different Scorers](#using-different-scorers)
 - [Distance APIs](#distance-apis)
 - [String Preprocessors](#string-preprocessors)
+- [Custom scorers](#custom-scorers)
 - [Performance](#performance)
-- [Migration Notes](#migration-notes)
 - [AI Assistants](#ai-assistants)
 - [Credits](#credits)
 - [Support](#support)
@@ -99,21 +99,61 @@ By default, `Fuzz` methods compare strings as-is. `Process` extraction methods u
 
 ## Choosing a Scorer
 
-| Scorer | Use when |
-|--------|----------|
-| `Fuzz.Ratio` | You need direct similarity between two strings. |
-| `Fuzz.PartialRatio` | One string may be a substring or close substring of the other. |
-| `Fuzz.TokenSortRatio` | Word order should not matter. |
-| `Fuzz.TokenSetRatio` | Duplicate words or extra common words should have less impact. |
-| `Fuzz.TokenInitialismRatio` | You need to compare an initialism with its expanded phrase. |
-| `Fuzz.TokenAbbreviationRatio` | You need abbreviation-aware matching. |
-| `Fuzz.WeightedRatio` | You want a general-purpose scorer that combines several strategies. |
-| `Process.ExtractOne` / `ExtractTop` / `ExtractAll` | You need to search a collection of choices. |
-| `Process.Configure()` | You want reusable extraction with caching, custom scorers, or parallel execution. |
+Choose the simplest metric that captures the differences you want to tolerate. A similarity score is **not a probability that two records are identical**.
+
+**[Try the interactive algorithm playground](https://raffinert.github.io/FuzzySharp/)** — compare real library scores in your browser, with ready-made scenarios and optional preprocessing.
+
+| Use case | Start with | Why / caution |
+|---|---|---|
+| Typing errors | `OSA.Distance` | Adjacent transpositions count as one edit |
+| OCR errors | `Levenshtein.Distance` | Handles insertion, deletion and substitution |
+| Personal names | `JaroWinkler.Similarity` | Rewards nearby matching characters and common prefixes |
+| Fixed-width codes | `Hamming.Distance` | Counts differing positions; does not realign |
+| Invoice numbers, SKUs, PO numbers | Exact match, then Levenshtein or OSA | A fuzzy match is a candidate, not proof of identity |
+| Whole descriptions of similar length | `Fuzz.Ratio` | Compares characters in order |
+| Company names or reordered words | `Fuzz.TokenSortRatio` | Ignores word order but retains repetitions |
+| Search within a long description | `Fuzz.PartialRatio` | Finds the best partial alignment |
+| Incomplete product names | `Fuzz.TokenSetRatio` | Tolerates extra words and duplicates |
+| Technical attributes | `Fuzz.TokenDifferenceRatio` | Compares whole tokens, not individual characters |
+| Initialisms (IBM, NASA) | `Fuzz.TokenInitialismRatio` | Compares initials of the longer phrase |
+| Abbreviated words (dept, maint) | `Fuzz.TokenAbbreviationRatio` | Matches ordered letters inside words |
+| Autocomplete / shared code prefixes | `Prefix.Similarity` | Counts consecutive equal leading characters |
+| Shared suffixes | `Postfix.Similarity` | Counts consecutive equal trailing characters |
+| General fuzzy search | `Fuzz.WeightedRatio` | Combines several scorers; more expensive than Ratio |
+
+### Character-level metrics: how they work
+
+**Levenshtein** counts insertions, deletions and substitutions. Transforming `kitten` into `sitting` takes three edits. Use this when missing, extra or misrecognized characters are expected. Custom edit costs are supported.
+
+**OSA and Damerau-Levenshtein** also count an adjacent transposition as one edit. OSA restricts repeated edits of a substring, while full Damerau-Levenshtein does not.
+
+| Input pair | Levenshtein | OSA | Damerau-Levenshtein |
+|---|---:|---:|---:|
+| google / goolge | 2 | 1 | 1 |
+| ABC / ACB | 2 | 1 | 1 |
+| CA / ABC | 3 | 3 | 2 |
+
+**LCS (longest common subsequence)** counts the longest sequence of matching characters in the same order, not necessarily contiguous. `ABCDEF` and `AXCYEF` share `ACEF` (length 4). **Indel** allows only insertion and deletion, so replacing a character costs two edits. Indel distance = len(A) + len(B) - 2 × LCS. LCS distance = max(len(A), len(B)) - LCS.
+
+**Hamming** compares corresponding positions. `INV123456` and `INV129458` differ at two positions. An insertion at the beginning may make every position differ; use Levenshtein instead when realignment is needed.
+
+**Jaro** finds equal characters within a positional window and penalizes differences in their relative order. **Jaro-Winkler** rewards a common prefix of up to four characters when the base similarity is sufficiently high. For `MARTHA` / `MARHTA`, Jaro gives approximately 0.944 and Jaro-Winkler 0.961. Shared prefixes can be misleading for identifiers.
+
+**Prefix and Postfix** count exact consecutive matches from the beginning or end. `Prefix.Similarity("ABC123", "ABC456")` is 3; `Postfix.Similarity("PO123456", "INV123456")` is 6.
+
+See [Distance APIs](#distance-apis) for code examples and cutoff semantics.
+
+### Search versus identity
+
+A product search may intentionally match `bosch drill` to both `bosch drill 18v` and `bosch drill 36v`. For product identity, voltage, model, unit and other critical attributes must be checked independently. For financial records, match exact IDs first; use fuzzy scores to shortlist possible OCR errors, then validate against supplier, amount, currency and other business constraints.
+
+Choose thresholds using labeled examples from your domain, including hard negatives. Do not automatically accept a match because its similarity exceeds an arbitrary threshold.
 
 ## Ratio Examples
 
 ### Simple Ratios
+
+Ratio is normalized Indel similarity on a 0–100 scale, not Levenshtein. For nonempty combined input, Ratio = 200 × LCS / (len(A) + len(B)). Use it as a whole-string baseline.
 <p align="right"><a href="https://dotnetfiddle.net/9JpFTQ">Run .NET fiddle</a></p>
 
 ```csharp
@@ -124,6 +164,8 @@ Fuzz.Ratio("mysmilarstring", "mysimilarstring");
 ```
 
 ### Partial Ratio
+
+Finds the best alignment of the shorter input. Useful for searching descriptions, but a substring is not proof of identity: `Fuzz.PartialRatio("123", "99123456")` returns 100.
 <p align="right"><a href="https://dotnetfiddle.net/rk0dIO">Run .NET fiddle</a></p>
 
 ```csharp
@@ -132,6 +174,8 @@ Fuzz.PartialRatio("similar", "somewhresimlrbetweenthisstring");
 ```
 
 ### Token Sort Ratio
+
+Sorts whitespace-separated words and scores the resulting strings using Ratio. Use for reordered names and descriptions; duplicate words remain.
 <p align="right"><a href="https://dotnetfiddle.net/b5RVp2">Run .NET fiddle</a></p>
 
 ```csharp
@@ -142,6 +186,8 @@ Fuzz.PartialTokenSortRatio("order words out of", "  words out of order");
 ```
 
 ### Token Set Ratio
+
+Compares combinations of shared and distinct token sets, ignoring repetitions. A subset such as `bosch drill` can score 100 against both `bosch drill 18v` and `bosch drill 36v`. Verify critical attributes separately.
 <p align="right"><a href="https://dotnetfiddle.net/ZfZRGb">Run .NET fiddle</a></p>
 
 ```csharp
@@ -151,7 +197,20 @@ Fuzz.PartialTokenSetRatio("fuzzy was a bear", "fuzzy fuzzy fuzzy bear");
 // 100
 ```
 
+### Token Difference Ratio
+
+Sorts tokens and compares arrays of whole words using Indel similarity. Different tokens are not partially similar just because they share letters.
+
+```csharp
+Fuzz.TokenDifferenceRatio("bosch drill 18v", "bosch drill 36v");
+// 66.66666666666667
+```
+
+Useful for technical attributes; less tolerant of misspellings within a word.
+
 ### Token Initialism Ratio
+
+Compares initials of the longer phrase with the shorter input. The longer string must be at least three times as long. This is a lexical heuristic, not an acronym dictionary.
 <p align="right"><a href="https://dotnetfiddle.net/87181A">Run .NET fiddle</a></p>
 
 ```csharp
@@ -167,6 +226,8 @@ Fuzz.PartialTokenInitialismRatio("NASA", "National Aeronautics Space Administrat
 ```
 
 ### Token Abbreviation Ratio
+
+Checks whether the letters of shorter tokens appear in order within longer tokens, exploring token assignments. Requires a length ratio of at least 1.5 and at most four tokens on the smaller token-list side. Digits are not abbreviation tokens. Permutations can become expensive; use selectively for short descriptions.
 <p align="right"><a href="https://dotnetfiddle.net/MVlwrW">Run .NET fiddle</a></p>
 
 ```csharp
@@ -177,6 +238,10 @@ Fuzz.PartialTokenAbbreviationRatio("bl 420", "Baseline section 420", StringPrepr
 ```
 
 ### Weighted Ratio
+
+Selects the best applicable score from Ratio, PartialRatio, TokenSortRatio and TokenSetRatio, with length-dependent penalties. It does not include Jaro, initialism, abbreviation or token-difference scorers. Prefer a narrower scorer when the intended semantics are known.
+
+Every token scorer has a `PartialToken...Ratio` variant for partial alignment. These can be useful when text length and word order both differ, but may be too permissive for identity checks.
 <p align="right"><a href="https://dotnetfiddle.net/n9QxAk">Run .NET fiddle</a></p>
 
 ```csharp
@@ -415,7 +480,7 @@ double score = scorer.Score("candidate string");
 
 Available cached scorers:
 - `CachedWeightedRatioScorer` -- weighted combination (default for `.Cached()`)
-- `CachedDefaultRatioScorer` -- simple Levenshtein ratio
+- `CachedDefaultRatioScorer` -- simple Indel-based ratio
 - `CachedTokenSortScorer` -- token sort ratio
 - `CachedTokenSetScorer` -- token set ratio
 - `CachedPartialTokenSetScorer` -- partial token set ratio
@@ -557,6 +622,18 @@ Fuzz.Ratio("new york mets", "NEW YORK METS", StringPreprocessor.Full);
 
 `Process` extraction methods use `StringPreprocessor.Full` by default. The default processor lowercases with invariant Unicode casing, so its results are deterministic across request cultures. Pass `StringPreprocessor.None` (or a custom `processor` function) to override this behavior or provide locale-specific matching.
 
+### Cutoffs and score ranges
+
+`Fuzz` and extraction scores use 0–100. Normalized metrics use 0–1; raw integer edit distances count edits or mismatches, and raw Jaro/Jaro-Winkler distance also uses 0–1. A score below a similarity cutoff returns 0. An integer distance above its cutoff returns cutoff + 1; normalized distances and Jaro/Jaro-Winkler distances return 1. These are rejection sentinels, not necessarily exact values.
+
+When reusing preprocessed choices, apply the same preprocessing to each query before passing `StringPreprocessor.None`. Cached scorers do not preprocess their constructor argument. Use custom preprocessing for identifiers whose punctuation or case matters.
+
+For many-to-many comparisons, `Cdist` returns a dense matrix; shortlist or batch large datasets. Prefer cached scorers for one-to-many comparisons, and dispose them after all lazy results have been consumed.
+
+## Custom scorers
+
+Implement `IRatioScorer` or derive from `ScorerBase` in `Raffinert.FuzzySharp.SimilarityRatio.Scorer`. The cutoff overload must return zero below the cutoff and an exact score otherwise; ScorerBase provides a filtering implementation. `WeightedRatioScorer` is sealed; wrap it instead of deriving from it.
+
 ## Performance
 
 The large Levenshtein workload generates 20 seeded words with lengths in `[3, 1024)` and computes 400 ordered pairs per operation. Fastenshtein and Raffinert.FuzzySharp reuse an instance per source word. Lodestar.Text has no instance API, so it calls its static `Levenshtein.Distance` for each pair, and the "(static)" row does the same with Raffinert.FuzzySharp for a like-for-like comparison. Lodestar.Text's distances are checked against Raffinert.FuzzySharp's for every pair before timing. The `FuzzySharp` row is Classic 2.0.2; ratios are relative to naive DP. Times and allocations are per batch.
@@ -573,7 +650,7 @@ Measured on **2026-12-09** with Raffinert.FuzzySharp 7.0.1 ([PR 42](https://gith
 | [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) (static) |   1.120 ms | 0.0148 ms | 0.0131 ms |  0.007 |          - |          - |           - |       0.000 |
 | [Raffinert.FuzzySharp](https://github.com/Raffinert/FuzzySharp) |   0.914 ms | 0.0097 ms | 0.0086 ms |  0.006 |          - |          - |      2240 B |       0.000 |
 
-The static API is 1.55 times faster than Lodestar.Text on this workload and one instance per source word 1.90 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
+The static API is 1.55 times faster than Lodestar.Text on this workload and one instance per source word 1.90 times. Patterns longer than 128 characters run Myers' blocked recurrence in skewed SIMD lane groups on .NET 8+ with supported AVX hardware (4, 8 or 16 words per pass), and similar long strings first try narrow bands. Per pair, from 64 to 4,000 characters, `Levenshtein.Distance` is 1.06 to 7.9 times faster than Lodestar.Text, ASCII or Cyrillic, similar or random, except one row within noise (100 Cyrillic characters, random: 1.04 times slower, ±25%); at 16 ASCII characters Lodestar.Text is ahead by 5–15 ns per call. The [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md#levenshtein-against-lodestartext-701) has the table and how the kernels work.
 
 See [benchmark results and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) for cache/parallel variants, multiword cases, allocations and inputs. These microbenchmarks cover specific inputs on one machine; small differences need longer measurements. Partial-ratio algorithms and score rounding differ between the libraries.
 
@@ -593,103 +670,6 @@ The same 20 pairs per length (half a text and a copy with 2% edits, half two unr
 | 10,000 | Jaro-Winkler | 409 μs | 51 μs | 8.1× |
 
 The C++ program and the steps to rerun it are in the [benchmarks README](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md). This comparison is for single pairs; RapidFuzz's SIMD batch scorer (`process.cdist` over many short strings) was not measured.
-
-## Migration Notes
-
-### From original FuzzySharp
-
-The package name is `Raffinert.FuzzySharp`, and the default namespace is `Raffinert.FuzzySharp`. This package keeps the familiar FuzzyWuzzy-style API while adding faster distance implementations, fixed partial-ratio behavior, cached scorers, and the fluent process pipeline.
-
-### From Raffinert.FuzzySharp v4 to v5
-
-- `PreprocessMode`-based APIs were replaced with `Func<string, string>` preprocessors.
-- Use `StringPreprocessor.Full`, `StringPreprocessor.None`, or a custom delegate instead of `PreprocessMode.Full` or `PreprocessMode.None`.
-- Generic extraction methods that use extractor delegates are now named `Extract*By`, such as `ExtractOneBy` and `ExtractTopBy`.
-
-### From Raffinert.FuzzySharp v5 to v6
-
-Similarity scoring now uses `double` throughout the library so fractional scores are preserved instead of being rounded to integers:
-
-```csharp
-double score = Fuzz.Ratio("new york mets", "new york mets!");
-
-ExtractedResult<string> match = Process.ExtractOne(
-    "goolge",
-    new[] { "google", "bing", "facebook" });
-
-double matchScore = match.Score;
-```
-
-The following APIs changed from `int` to `double`:
-
-- `Fuzz` similarity methods
-- `Scorer` and `CachedScorer` delegates
-- `IRatioScorer`, `ICachedRatioScorer`, and their generic variants
-- scoring strategies, including `ICachedStrategy`
-- `ExtractedResult<T>.Score`
-- extraction `cutoff` parameters across standard, cached, parallel, and pipeline APIs
-
-Extraction cutoffs can therefore retain fractional thresholds:
-
-```csharp
-var matches = Process.ExtractAll(
-    "goolge",
-    new[] { "google", "bing", "facebook" },
-    cutoff: 87.5);
-```
-
-Custom scorers and method-group targets must update their return types accordingly:
-
-```csharp
-public sealed class CustomScorer : IRatioScorer
-{
-    public double Score(string input1, string input2) => /* calculate score */ 0.0;
-
-    public double Score(
-        string input1,
-        string input2,
-        Func<string, string> preprocessor) =>
-        Score(preprocessor(input1), preprocessor(input2));
-}
-```
-
-The optional `scoreCutoff` argument was removed from Indel, Levenshtein, and longest-common-subsequence distance and similarity APIs (v7 restores it). Compute the result first and apply any threshold explicitly:
-
-```csharp
-// v5
-int limitedDistance = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
-
-// v6
-int distance = Levenshtein.Distance("kitten", "sitting");
-bool isWithinCutoff = distance <= 2;
-```
-
-This does not remove extraction filtering: `Process` and `ResultExtractor` still accept `cutoff`, now as a `double`. Raw edit distances and unnormalized similarity counts remain `int`; normalized distance and similarity values remain `double` in the range 0–1.
-
-### From Raffinert.FuzzySharp v6 to v7
-
-Scorers and distance APIs accept a score cutoff again. Below the cutoff a scorer returns 0, and the built-in ones skip work for pairs that cannot reach it:
-
-```csharp
-double score = Fuzz.WeightedRatio("new york mets", "atlanta braves", scoreCutoff: 80);
-// 0 (the exact score is below 80)
-
-int distance = Levenshtein.Distance("kitten", "sitting", scoreCutoff: 2);
-// 3 (= scoreCutoff + 1: the distance exceeds the cutoff)
-```
-
-- `IRatioScorer` gained `double Score(string input1, string input2, double scoreCutoff)` and `ICachedRatioScorer` gained `double Score(string input2, double scoreCutoff)` (likewise the generic interfaces). Scorers derived from `ScorerBase` inherit a default that scores in full and filters. A class that implements an interface directly must add the method, for example:
-
-```csharp
-public double Score(string input1, string input2, double scoreCutoff)
-{
-    double score = Score(input1, input2);
-    return score >= scoreCutoff ? score : 0;
-}
-```
-
-- `WeightedRatioScorer` is `sealed`; wrap it instead of deriving from it.
-- Extraction passes the cutoff, the current best (`ExtractOne`) or the lowest kept score (`ExtractTop`) to the scorer, so custom scorers that implement the cutoff method can skip work too.
 
 ## AI Assistants
 
