@@ -4,6 +4,8 @@
 
 **High-performance fuzzy string matching for .NET.**
 
+A high-performance fork of the original [FuzzySharp](https://github.com/JakeBayer/FuzzySharp), retaining the familiar `Fuzz` and `Process` APIs while adding faster algorithms, cached scorers, parallel extraction, batch scoring, and extended distance APIs.
+
 [![NuGet version](https://img.shields.io/nuget/v/Raffinert.FuzzySharp.svg?style=flat-square)](https://www.nuget.org/packages/Raffinert.FuzzySharp)
 [![NuGet downloads](https://img.shields.io/nuget/dt/Raffinert.FuzzySharp?label=Downloads)](https://www.nuget.org/packages/Raffinert.FuzzySharp)
 [![Build](https://github.com/Raffinert/FuzzySharp/actions/workflows/build-nuget-packages.yml/badge.svg?branch=master)](https://github.com/Raffinert/FuzzySharp/actions/workflows/build-nuget-packages.yml)
