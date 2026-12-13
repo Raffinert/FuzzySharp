@@ -2,13 +2,13 @@
 
 [README](../README.md) · [Extraction](extraction.md) · [Distance APIs](distance-api.md) · [Performance](performance.md) · [Custom scorers](custom-scorers.md)
 
-Use the [interactive playground](https://raffinert.github.io/FuzzySharp/) to try these comparisons against the library itself.
+Use the [interactive playground](https://raffinert.github.io/Raffinert.FuzzySharp/) to try these comparisons against the library itself.
 
 ## Choosing a Scorer
 
 Choose the simplest metric that captures the differences you want to tolerate. A similarity score is **not a probability that two records are identical**.
 
-**[Try the interactive algorithm playground](https://raffinert.github.io/FuzzySharp/)** — compare real library scores in your browser, with ready-made scenarios and optional preprocessing.
+**[Try the interactive algorithm playground](https://raffinert.github.io/Raffinert.FuzzySharp/)** — compare real library scores in your browser, with ready-made scenarios and optional preprocessing.
 
 | Use case | Start with | Why / caution |
 |---|---|---|

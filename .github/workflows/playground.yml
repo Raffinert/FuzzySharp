@@ -26,9 +26,11 @@ jobs:
       - name: Publish WebAssembly application
         run: dotnet publish FuzzySharp.Playground/FuzzySharp.Playground.csproj -c Release -o publish -p:GeneratePackageOnBuild=false
       - name: Set GitHub Pages base path
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          sed -i 's|<base href="/" />|<base href="/FuzzySharp/" />|' publish/wwwroot/index.html
-          grep -F '<base href="/FuzzySharp/" />' publish/wwwroot/index.html
+          sed -i "s|<base href=\"/\" />|<base href=\"/${REPO_NAME}/\" />|" publish/wwwroot/index.html
+          grep -F "<base href=\"/${REPO_NAME}/\" />" publish/wwwroot/index.html
           touch publish/wwwroot/.nojekyll
           test -f publish/wwwroot/_framework/blazor.webassembly.js
       - name: Upload Pages artifact

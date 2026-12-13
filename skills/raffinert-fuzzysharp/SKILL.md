@@ -207,5 +207,5 @@ instead of deriving from it.
 
 ## More
 
-- README: https://github.com/Raffinert/FuzzySharp#readme
-- Changelog, including breaking changes in 5.0, 6.0 and 7.0: https://github.com/Raffinert/FuzzySharp/blob/master/CHANGELOG.md
+- README: https://github.com/Raffinert/Raffinert.FuzzySharp#readme
+- Changelog, including breaking changes in 5.0, 6.0 and 7.0: https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/CHANGELOG.md

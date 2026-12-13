@@ -16,12 +16,12 @@
     <!-- Required by [SkipLocalsInit] on the short character scorers; no unsafe code is used. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/Raffinert/FuzzySharp</PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/Raffinert/Raffinert.FuzzySharp</PackageProjectUrl>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <PackageTags>Fuzzy String Matching Comparison FuzzyWuzzy FuzzySharp</PackageTags>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/Raffinert/FuzzySharp</RepositoryUrl>
+    <RepositoryUrl>https://github.com/Raffinert/Raffinert.FuzzySharp</RepositoryUrl>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <TargetFrameworks>netstandard2.0;netstandard2.1;netcoreapp3.1;net45;net46;net462;net472;net48;NET60;NET80;NET90;NET10.0</TargetFrameworks>
     <AssemblyName>Raffinert.$(MSBuildProjectName)</AssemblyName>

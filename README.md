@@ -84,7 +84,7 @@ var best = Process.ExtractOne("goolge", choices, cutoff: 60);
 | General fuzzy search | `Fuzz.WeightedRatio` | Combines applicable text scorers |
 | Shared ordered subsequence | `LongestCommonSubsequence` / `Indel` | Measures common sequence or insertion/deletion distance |
 
-The [algorithm guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/algorithms.md) explains how each algorithm works, including partial token variants, examples and trade-offs.
+The [algorithm guide](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/algorithms.md) explains how each algorithm works, including partial token variants, examples and trade-offs.
 
 ### Search versus identity
 
@@ -147,7 +147,7 @@ double[,] scores = Process.Cdist(
 
 `Cdist` returns a dense matrix, with simple Ratio and no preprocessing by default. Short queries can share SIMD vectors on supported hardware. Batch large matrices or filter candidates first.
 
-See the [extraction guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/extraction.md) for all overloads, external cached scorers, cancellation and custom scoring.
+See the [extraction guide](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/extraction.md) for all overloads, external cached scorers, cancellation and custom scoring.
 
 ## Distance APIs
 
@@ -163,7 +163,7 @@ using var cached = new Levenshtein("kitten");
 int result = cached.DistanceFrom("sitting", scoreCutoff: 1); // 2 (cutoff + 1)
 ```
 
-See [distance APIs](https://github.com/Raffinert/FuzzySharp/blob/master/docs/distance-api.md) for all metrics, cached instances, generic sequences, edit costs and cutoff semantics.
+See [distance APIs](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/distance-api.md) for all metrics, cached instances, generic sequences, edit costs and cutoff semantics.
 
 ## String Preprocessors
 
@@ -177,7 +177,7 @@ Fuzz.Ratio("ABC-DEF", "abc def", StringPreprocessor.Full); // 100
 
 ## Performance
 
-![Large Levenshtein workload: Quickenshtein 8.202 ms, Lodestar.Text 1.739 ms, Raffinert static 1.120 ms and cached 0.914 ms.](https://raw.githubusercontent.com/Raffinert/FuzzySharp/master/docs/assets/levenshtein-benchmark.svg)
+![Large Levenshtein workload: Quickenshtein 8.202 ms, Lodestar.Text 1.739 ms, Raffinert static 1.120 ms and cached 0.914 ms.](https://raw.githubusercontent.com/Raffinert/Raffinert.FuzzySharp/master/docs/assets/levenshtein-benchmark.svg)
 
 400 ordered comparisons of 20 seeded strings, lengths 3–1,023, measured on December 9, 2026. Raffinert.FuzzySharp 7.0.1 static and cached paths are shown separately; the cached path reuses one instance per source. The full results also include classic FuzzySharp, Fastenshtein and naive DP.
 
@@ -189,31 +189,31 @@ Fuzz.Ratio("ABC-DEF", "abc def", StringPreprocessor.Full); // 100
 
 Jaro-Winkler single-pair benchmark, December 5, 2026. Results depend on data and hardware.
 
-[Full benchmark tables and reproduction instructions](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) · [Performance and optimization guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/performance.md)
+[Full benchmark tables and reproduction instructions](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md) · [Performance and optimization guide](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/performance.md)
 
 ## Documentation
 
 | Guide | Covers |
 |---|---|
-| [Algorithms](https://github.com/Raffinert/FuzzySharp/blob/master/docs/algorithms.md) | When and why to choose each scorer, with examples |
-| [Search and extraction](https://github.com/Raffinert/FuzzySharp/blob/master/docs/extraction.md) | Process, pipelines, cached scorers, Cdist, cancellation |
-| [Distance APIs](https://github.com/Raffinert/FuzzySharp/blob/master/docs/distance-api.md) | Raw and normalized metrics, generic sequences, edit operations |
-| [Performance](https://github.com/Raffinert/FuzzySharp/blob/master/docs/performance.md) | Choosing workloads, cutoffs, caching, full benchmark data |
-| [Custom scorers](https://github.com/Raffinert/FuzzySharp/blob/master/docs/custom-scorers.md) | IRatioScorer, ScorerBase, custom cutoff implementations |
+| [Algorithms](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/algorithms.md) | When and why to choose each scorer, with examples |
+| [Search and extraction](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/extraction.md) | Process, pipelines, cached scorers, Cdist, cancellation |
+| [Distance APIs](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/distance-api.md) | Raw and normalized metrics, generic sequences, edit operations |
+| [Performance](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/performance.md) | Choosing workloads, cutoffs, caching, full benchmark data |
+| [Custom scorers](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/custom-scorers.md) | IRatioScorer, ScorerBase, custom cutoff implementations |
 
 ## AI Assistants
 
-The repository ships an [Agent Skill](https://agentskills.io) for this library, [`skills/raffinert-fuzzysharp`](https://github.com/Raffinert/FuzzySharp/blob/master/skills/raffinert-fuzzysharp/SKILL.md), and an [`llms.txt`](https://github.com/Raffinert/FuzzySharp/blob/master/llms.txt). Install the skill with the [`skills`](https://github.com/vercel-labs/skills) CLI:
+The repository ships an [Agent Skill](https://agentskills.io) for this library, [`skills/raffinert-fuzzysharp`](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/skills/raffinert-fuzzysharp/SKILL.md), and an [`llms.txt`](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/llms.txt). Install the skill with the [`skills`](https://github.com/vercel-labs/skills) CLI:
 
 ```bash
-npx skills add Raffinert/FuzzySharp        # add -g for all projects, -a <agent> to choose assistants
+npx skills add Raffinert/Raffinert.FuzzySharp        # add -g for all projects, -a <agent> to choose assistants
 ```
 
 Or copy the `raffinert-fuzzysharp` folder into your assistant's skills folder (`.claude/skills/`, `.github/skills/` or `.agents/skills/`).
 
 ## License and credits
 
-Licensed under the [MIT License](https://github.com/Raffinert/FuzzySharp/blob/master/LICENSE). Inspired by SeatGeek's FuzzyWuzzy and RapidFuzz, originally forked from [FuzzySharp](https://github.com/JakeBayer/FuzzySharp).
+Licensed under the [MIT License](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/LICENSE). Inspired by SeatGeek's FuzzyWuzzy and RapidFuzz, originally forked from [FuzzySharp](https://github.com/JakeBayer/FuzzySharp).
 
 - [Adam Cohen (seatgeek/fuzzywuzzy)](https://chairnerd.seatgeek.com/fuzzywuzzy-fuzzy-string-matching-in-python/)
 - [Antti Haapala (python-Levenshtein)](https://github.com/ztane)
@@ -227,7 +227,7 @@ Licensed under the [MIT License](https://github.com/Raffinert/FuzzySharp/blob/ma
 
 Support the project through [GitHub Sponsors](https://github.com/sponsors/ycherkes) or via [PayPal](https://www.paypal.com/donate/?business=KXGF7CMW8Y8WJ).
 
-See [CHANGELOG.md](https://github.com/Raffinert/FuzzySharp/blob/master/CHANGELOG.md) for release history.
+See [CHANGELOG.md](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/CHANGELOG.md) for release history.
 
 ## Terms of use<sup>[?](https://github.com/Tyrrrz/.github/blob/master/docs/why-so-political.md)</sup>
 
