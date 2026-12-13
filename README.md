@@ -8,12 +8,12 @@ A high-performance fork of the original [FuzzySharp](https://github.com/JakeBaye
 
 [![NuGet version](https://img.shields.io/nuget/v/Raffinert.FuzzySharp.svg?style=flat-square)](https://www.nuget.org/packages/Raffinert.FuzzySharp)
 [![NuGet downloads](https://img.shields.io/nuget/dt/Raffinert.FuzzySharp?label=Downloads)](https://www.nuget.org/packages/Raffinert.FuzzySharp)
-[![Build](https://github.com/Raffinert/FuzzySharp/actions/workflows/build-nuget-packages.yml/badge.svg?branch=master)](https://github.com/Raffinert/FuzzySharp/actions/workflows/build-nuget-packages.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Raffinert/FuzzySharp/blob/master/LICENSE)
+[![Build](https://github.com/Raffinert/Raffinert.FuzzySharp/actions/workflows/build-nuget-packages.yml/badge.svg?branch=master)](https://github.com/Raffinert/Raffinert.FuzzySharp/actions/workflows/build-nuget-packages.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/LICENSE)
 
 Find similar strings, handle typos and OCR errors, search product descriptions, and identify potential duplicate records. Choose the matching algorithm that fits your data rather than treating every difference as the same kind of error.
 
-**[Try the interactive playground](https://raffinert.github.io/FuzzySharp/)** · [Algorithm guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/algorithms.md) · [Benchmarks](https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md)
+**[Try the interactive playground](https://raffinert.github.io/Raffinert.FuzzySharp/)** · [Algorithm guide](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/docs/algorithms.md) · [Benchmarks](https://github.com/Raffinert/Raffinert.FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md)
 
 Compare 23 metrics and text scorers in your browser with ready-made scenarios, editable inputs, preprocessing and cutoffs. The playground runs the actual .NET library via WebAssembly.
 
