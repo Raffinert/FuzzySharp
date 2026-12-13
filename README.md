@@ -34,7 +34,6 @@ Use Raffinert.FuzzySharp when you need to:
 ## Contents
 
 - [Installation](#installation)
-- [Compatibility](#compatibility)
 - [Quick Start](#quick-start)
 - [Choosing a Scorer](#choosing-a-scorer)
 - [Ratio Examples](#ratio-examples)
@@ -60,15 +59,6 @@ or
 ```bash
 dotnet add package Raffinert.FuzzySharp
 ```
-
-## Compatibility
-
-Raffinert.FuzzySharp targets:
-
-- .NET Standard 2.0 and 2.1
-- .NET Framework 4.5, 4.6, 4.6.2, 4.7.2, and 4.8
-- .NET Core 3.1
-- .NET 6, .NET 8, .NET 9, and .NET 10
 
 ## Quick Start
 
