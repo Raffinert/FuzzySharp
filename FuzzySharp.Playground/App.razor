@@ -139,8 +139,8 @@
         Metric("Levenshtein", () => Levenshtein.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Levenshtein.Distance(a,b), "Insertions, deletions and substitutions.");
         Metric("OSA", () => OSA.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => OSA.Distance(a,b), "Adjacent transpositions; useful for typing errors.");
         Metric("Damerau-Levenshtein", () => DamerauLevenshtein.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => DamerauLevenshtein.Distance(a,b), "Unrestricted adjacent transpositions.");
-        Metric("Indel", () => Indel.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Indel.Distance(a,b), "Insertions and deletions; replacement costs two.");
-        Metric("Longest common subsequence", () => LongestCommonSubsequence.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => LongestCommonSubsequence.Distance(a,b), "Shared characters in order, not necessarily contiguous.");
+        Metric("Indel", () => Indel.NormalizedSimilarity<char>(a.AsSpan(),b.AsSpan(),scoreCutoff:metricCutoff), () => Indel.Distance<char>(a.AsSpan(),b.AsSpan()), "Insertions and deletions; replacement costs two.");
+        Metric("Longest common subsequence", () => LongestCommonSubsequence.NormalizedSimilarity<char>(a.AsSpan(),b.AsSpan(),scoreCutoff:metricCutoff), () => LongestCommonSubsequence.Distance<char>(a.AsSpan(),b.AsSpan()), "Shared characters in order, not necessarily contiguous.");
         Metric("Jaro", () => Jaro.Similarity(a,b,scoreCutoff:metricCutoff), () => Jaro.Distance(a,b), "Nearby matches and their relative order.");
         Metric("Jaro-Winkler", () => JaroWinkler.Similarity(a,b,scoreCutoff:metricCutoff), () => JaroWinkler.Distance(a,b), "Jaro with a shared-prefix bonus.");
         Metric("Hamming", () => Hamming.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Hamming.Distance(a,b), "Position-by-position mismatches, including extra characters.");
