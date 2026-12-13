@@ -15,7 +15,12 @@ This is not the original FuzzySharp package (namespace `FuzzySharp`). Code writt
 ## Docs
 
 - [Agent skill](https://github.com/Raffinert/FuzzySharp/blob/master/skills/raffinert-fuzzysharp/SKILL.md): concise usage guide for AI coding assistants: choosing a scorer, extraction, caching, distances, performance, migration from the original FuzzySharp
-- [README](https://github.com/Raffinert/FuzzySharp/blob/master/README.md): full documentation with examples
+- [README](https://github.com/Raffinert/FuzzySharp/blob/master/README.md): quick start and scenario-based algorithm selection
+- [Algorithm guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/algorithms.md): how the metrics work, examples and use cases
+- [Extraction guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/extraction.md): search, cached scorers, pipelines and batch comparison
+- [Distance APIs](https://github.com/Raffinert/FuzzySharp/blob/master/docs/distance-api.md): metric signatures, instances and cutoff semantics
+- [Performance guide](https://github.com/Raffinert/FuzzySharp/blob/master/docs/performance.md): workload guidance and detailed benchmarks
+- [Custom scorers](https://github.com/Raffinert/FuzzySharp/blob/master/docs/custom-scorers.md): extensibility
 - [Changelog](https://github.com/Raffinert/FuzzySharp/blob/master/CHANGELOG.md): release history and breaking changes in 5.0, 6.0 and 7.0
 
 ## Optional
