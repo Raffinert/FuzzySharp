@@ -1,0 +1,201 @@
+<PageTitle>FuzzySharp Playground</PageTitle>
+
+<main>
+    <header>
+        <a class="eyebrow" href="https://github.com/Raffinert/FuzzySharp">Raffinert.FuzzySharp / GitHub</a>
+        <h1>Compare strings. Choose the right algorithm.</h1>
+        <p>Real scores from the .NET library, computed locally in your browser. Your text stays on your device.</p>
+    </header>
+    <section class="panel" aria-label="Comparison inputs">
+        <h2>Choose a scenario</h2>
+        <div class="examples">
+            @foreach (var example in Examples)
+            {
+                <button type="button" aria-pressed="@(Selected == example)" class="@(Selected == example ? "selected" : "")" @onclick="() => Select(example)">@example.Label</button>
+            }
+        </div>
+        @if (Selected is not null)
+        {
+            <div class="scenario"><strong>Try @Selected.Recommendation</strong><p>@Selected.Explanation</p></div>
+        }
+        <div class="inputs">
+            <label>First string<textarea maxlength="@MaxLength" @bind="First" @bind:event="oninput" @bind:after="Edited"></textarea><small>@First.Length / @MaxLength UTF-16 code units</small></label>
+            <label>Second string<textarea maxlength="@MaxLength" @bind="Second" @bind:event="oninput" @bind:after="Edited"></textarea><small>@Second.Length / @MaxLength UTF-16 code units</small></label>
+        </div>
+        <label class="check"><input type="checkbox" @bind="Preprocess" @bind:after="Calculate" /> Apply StringPreprocessor.Full to both inputs</label>
+        @if (Preprocess)
+        {
+            <div class="preview"><strong>Compared values</strong><pre>@ComparedFirst</pre><pre>@ComparedSecond</pre></div>
+        }
+        <label class="threshold">Similarity threshold: @Threshold
+            <input type="range" min="0" max="100" step="1" @bind="Threshold" @bind:event="oninput" @bind:after="Calculate" />
+        </label>
+        <label class="check"><input type="checkbox" @bind="ApplyCutoff" @bind:after="Calculate" /> Pass threshold as scoreCutoff to similarity APIs</label>
+        <small>All similarities are displayed on a 0–100 scale. With cutoff enabled, scores below it are returned as zero. Raw distances remain exact. A score is not a probability of identity.</small>
+    </section>
+    @foreach (var group in Results.GroupBy(x => x.Group))
+    {
+        <section class="panel">
+            <h2>@group.Key</h2>
+            <div class="results">
+                @foreach (var result in group)
+                {
+                    <article class="result">
+                        <div class="result-head">
+                            <strong>@result.Name</strong>
+                            <span class="number @(result.Score is double s && s >= Threshold ? "above" : "")">@(result.Score is double score ? score.ToString("F2", CultureInfo.InvariantCulture) : "—")</span>
+                        </div>
+                        @if (result.Score is double value)
+                        {
+                            <progress max="100" value="@value.ToString(CultureInfo.InvariantCulture)" aria-label="@result.Name similarity"></progress>
+                        }
+                        <p>@result.Hint</p>
+                        @if (result.Detail is not null)
+                        {
+                            <small>@result.Detail</small>
+                        }
+                    </article>
+                }
+            </div>
+        </section>
+    }
+    <footer><a href="https://github.com/Raffinert/FuzzySharp/blob/master/docs/algorithms.md">Algorithm guide</a> · <a href="https://www.nuget.org/packages/Raffinert.FuzzySharp">NuGet</a> · <a href="https://github.com/Raffinert/FuzzySharp/blob/master/FuzzySharp.Benchmarks/README.md">Benchmarks</a></footer>
+</main>
+
+@code {
+    private const int MaxLength = 256;
+    private string First { get; set; } = "microsoft";
+    private string Second { get; set; } = "mircosoft";
+    private bool Preprocess { get; set; }
+    private bool ApplyCutoff { get; set; }
+    private int Threshold { get; set; } = 80;
+    private string ComparedFirst = "";
+    private string ComparedSecond = "";
+    private Example? Selected;
+    private readonly List<Result> Results = new();
+
+    private sealed record Example(string Label, string A, string B, bool Preprocess, string Recommendation, string Explanation);
+    private sealed record Result(string Group, string Name, double? Score, string Hint, string? Detail);
+    private static readonly Example[] Examples =
+    {
+        new("Typing error", "microsoft", "mircosoft", false, "OSA or Damerau-Levenshtein", "Adjacent transpositions cost one edit rather than two."),
+        new("OCR substitution", "INV12345", "INV12B45", false, "Levenshtein", "A single substituted character is one edit. Verify the document ID separately."),
+        new("Missing character", "andersson", "anderson", false, "Levenshtein or Ratio", "A deletion shifts subsequent positions; Hamming does not realign them."),
+        new("Personal names", "MARTHA", "MARHTA", false, "Jaro-Winkler", "Nearby matching letters and a shared prefix help match short names."),
+        new("Supplier names", "Microsoft Norge AS", "Norge Microsoft AS", true, "TokenSortRatio", "The words are the same but reordered. Verify the organization number."),
+        new("Search description", "bosch drill", "professional bosch drill 18v", false, "PartialRatio", "The complete query appears inside a longer description."),
+        new("Incomplete product name", "bosch drill", "bosch drill 36v battery", false, "TokenSetRatio", "All query tokens occur in the longer description; extra words need not lower the score."),
+        new("Different specifications", "bosch drill 18v", "bosch drill 36v", false, "TokenDifferenceRatio", "Different voltage tokens count as different words. Validate voltage separately."),
+        new("Duplicate words", "fuzzy was a bear", "fuzzy fuzzy fuzzy bear", false, "TokenSetRatio", "Repeated tokens are ignored; additional words may be tolerated."),
+        new("Initialism", "NASA", "National Aeronautics Space Administration", false, "TokenInitialismRatio", "The longer phrase reduces to its initial letters."),
+        new("Abbreviation", "bl 420", "Baseline section 420", true, "TokenAbbreviationRatio", "The letters of bl occur in order in baseline. The score is not an exact equality check."),
+        new("PO number", "PO-2026-001234", "PO-2026-001243", false, "Exact match, then OSA", "A high similarity can still refer to a different purchase order."),
+        new("Fixed-width SKU", "ABC-12345", "ABC-12346", false, "Hamming", "One position differs, but the product may be entirely different."),
+        new("Prefix", "ABC123", "ABC456", false, "Prefix", "The common beginning is ABC; do not infer identity from the prefix."),
+        new("Suffix", "PO123456", "INV123456", false, "Postfix", "The trailing six digits match even though the prefixes differ."),
+        new("Unicode", "Київська область", "Киівська область", false, "Ratio or Levenshtein", "Compare Unicode text with the same library API."),
+        new("Case and punctuation", "ABC---DEF", "abc def", true, "Ratio with preprocessing", "Full replaces punctuation with spaces and lowercases, but does not collapse repeated spaces."),
+    };
+
+    protected override void OnInitialized() => Select(Examples[0]);
+
+    private void Select(Example example)
+    {
+        Selected = example;
+        First = example.A;
+        Second = example.B;
+        Preprocess = example.Preprocess;
+        Calculate();
+    }
+
+    private void Edited()
+    {
+        Selected = null;
+        Calculate();
+    }
+
+    private void Calculate()
+    {
+        var a = First[..Math.Min(First.Length, MaxLength)];
+        var b = Second[..Math.Min(Second.Length, MaxLength)];
+        if (Preprocess)
+        {
+            a = StringPreprocessor.Full(a);
+            b = StringPreprocessor.Full(b);
+        }
+        ComparedFirst = a;
+        ComparedSecond = b;
+        Results.Clear();
+        double? metricCutoff = ApplyCutoff ? Threshold / 100.0 : null;
+        double fuzzyCutoff = ApplyCutoff ? Threshold : 0;
+        const string metrics = "Character-level metrics";
+        const string fuzz = "Fuzzy text scorers";
+        void Metric(string name, Func<double> similarity, Func<double> distance, string hint) =>
+            Add(metrics, name, () => similarity() * 100, hint,
+                () => "Raw distance: " + distance().ToString("G8", CultureInfo.InvariantCulture));
+        void Score(string name, Func<string, string, double, double> scorer, string hint) =>
+            Add(fuzz, name, () => scorer(a, b, fuzzyCutoff), hint);
+
+        Metric("Levenshtein", () => Levenshtein.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Levenshtein.Distance(a,b), "Insertions, deletions and substitutions.");
+        Metric("OSA", () => OSA.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => OSA.Distance(a,b), "Adjacent transpositions; useful for typing errors.");
+        Metric("Damerau-Levenshtein", () => DamerauLevenshtein.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => DamerauLevenshtein.Distance(a,b), "Unrestricted adjacent transpositions.");
+        Metric("Indel", () => Indel.NormalizedSimilarity<char>(a.AsSpan(),b.AsSpan(),scoreCutoff:metricCutoff), () => Indel.Distance<char>(a.AsSpan(),b.AsSpan()), "Insertions and deletions; replacement costs two.");
+        Metric("Longest common subsequence", () => LongestCommonSubsequence.NormalizedSimilarity<char>(a.AsSpan(),b.AsSpan(),scoreCutoff:metricCutoff), () => LongestCommonSubsequence.Distance<char>(a.AsSpan(),b.AsSpan()), "Shared characters in order, not necessarily contiguous.");
+        Metric("Jaro", () => Jaro.Similarity(a,b,scoreCutoff:metricCutoff), () => Jaro.Distance(a,b), "Nearby matches and their relative order.");
+        Metric("Jaro-Winkler", () => JaroWinkler.Similarity(a,b,scoreCutoff:metricCutoff), () => JaroWinkler.Distance(a,b), "Jaro with a shared-prefix bonus.");
+        Metric("Hamming", () => Hamming.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Hamming.Distance(a,b), "Position-by-position mismatches, including extra characters.");
+        Metric("Prefix", () => Prefix.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Prefix.Distance(a,b), "Consecutive matching characters from the start.");
+        Metric("Postfix", () => Postfix.NormalizedSimilarity(a,b,scoreCutoff:metricCutoff), () => Postfix.Distance(a,b), "Consecutive matching characters from the end.");
+
+        Score("Ratio", Fuzz.Ratio, "Whole-string Indel similarity.");
+        Score("PartialRatio", Fuzz.PartialRatio, "Best alignment of the shorter input.");
+        Score("TokenSortRatio", Fuzz.TokenSortRatio, "Ignore word order; retain duplicates.");
+        Score("PartialTokenSortRatio", Fuzz.PartialTokenSortRatio, "Partial comparison of sorted words.");
+        Score("TokenSetRatio", Fuzz.TokenSetRatio, "Ignore duplicate tokens; subsets can score 100.");
+        Score("PartialTokenSetRatio", Fuzz.PartialTokenSetRatio, "Partial comparison of token sets.");
+        Score("TokenDifferenceRatio", Fuzz.TokenDifferenceRatio, "Compare sorted whole-word sequences.");
+        Score("PartialTokenDifferenceRatio", Fuzz.PartialTokenDifferenceRatio, "Partial comparison of whole-word sequences.");
+        Score("TokenInitialismRatio", Fuzz.TokenInitialismRatio, "Match initials of a longer phrase.");
+        Score("PartialTokenInitialismRatio", Fuzz.PartialTokenInitialismRatio, "Partial match against the initials of a phrase.");
+        // Abbreviation scorers enumerate permutations; bound the input on the UI thread.
+        int ta = CountLetterRuns(a), tb = CountLetterRuns(b);
+        if (ta > 0 && tb > 0 && Math.Max(ta, tb) <= 12)
+        {
+            Score("TokenAbbreviationRatio", Fuzz.TokenAbbreviationRatio, "Match ordered letters inside words.");
+            Score("PartialTokenAbbreviationRatio", Fuzz.PartialTokenAbbreviationRatio, "Partial comparison of abbreviated words.");
+        }
+        else
+        {
+            foreach (string name in new[] { "TokenAbbreviationRatio", "PartialTokenAbbreviationRatio" })
+                Results.Add(new(fuzz, name, null, "Skipped to keep the browser responsive.", "Requires letter tokens on both sides and at most 12 letter runs per input in this playground."));
+        }
+        Score("WeightedRatio", Fuzz.WeightedRatio, "General-purpose combination of applicable scorers.");
+    }
+
+    private static int CountLetterRuns(string value)
+    {
+        int count = 0;
+        bool previous = false;
+        foreach (char c in value)
+        {
+            bool letter = char.IsLetter(c);
+            if (letter && !previous) count++;
+            previous = letter;
+        }
+        return count;
+    }
+
+    private void Add(string group, string name, Func<double> calculate, string hint, Func<string>? detail = null)
+    {
+        try
+        {
+            double score = calculate();
+            Results.Add(new(group, name, double.IsFinite(score) ? score : null, hint,
+                double.IsFinite(score) ? detail?.Invoke() : "The scorer returned a non-finite value."));
+        }
+        catch (Exception ex)
+        {
+            Results.Add(new(group, name, null, hint, "Unavailable for this input: " + ex.GetType().Name));
+        }
+    }
+}

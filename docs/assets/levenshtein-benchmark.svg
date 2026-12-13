@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 284" role="img" aria-labelledby="title desc">
+<title id="title">Large Levenshtein benchmark</title>
+<desc id="desc">Mean time per batch of 400 comparisons. Lower is better. Quickenshtein 8.202 milliseconds; Lodestar.Text 1.739; Raffinert.FuzzySharp static 1.120; cached 0.914.</desc>
+<rect width="760" height="284" rx="12" fill="#ffffff"/>
+<g font-family="system-ui, sans-serif" fill="#172337">
+<text x="20" y="31" font-size="20" font-weight="700">Large Levenshtein workload</text>
+<text x="20" y="54" font-size="13" fill="#526174">400 comparisons · mean milliseconds per batch · lower is better</text>
+<text x="20" y="93" font-size="13" font-weight="400">Quickenshtein</text><rect x="250" y="76" width="380" height="25" rx="4" fill="#edf0f4"/><rect x="250" y="76" width="380.00" height="25" rx="4" fill="#7e8ca1"/><text x="650" y="93" font-size="14" font-weight="600">8.202 ms</text>
+<text x="20" y="135" font-size="13" font-weight="400">Lodestar.Text</text><rect x="250" y="118" width="380" height="25" rx="4" fill="#edf0f4"/><rect x="250" y="118" width="80.57" height="25" rx="4" fill="#7e8ca1"/><text x="650" y="135" font-size="14" font-weight="600">1.739 ms</text>
+<text x="20" y="177" font-size="13" font-weight="600">Raffinert.FuzzySharp (static)</text><rect x="250" y="160" width="380" height="25" rx="4" fill="#edf0f4"/><rect x="250" y="160" width="51.89" height="25" rx="4" fill="#18765a"/><text x="650" y="177" font-size="14" font-weight="600">1.120 ms</text>
+<text x="20" y="219" font-size="13" font-weight="600">Raffinert.FuzzySharp (cached)</text><rect x="250" y="202" width="380" height="25" rx="4" fill="#edf0f4"/><rect x="250" y="202" width="42.35" height="25" rx="4" fill="#18765a"/><text x="650" y="219" font-size="14" font-weight="600">0.914 ms</text>
+<text x="20" y="265" font-size="12" fill="#526174">Raffinert.FuzzySharp 7.0.1 · December 9, 2026 · selected fast implementations</text>
+</g>
+</svg>

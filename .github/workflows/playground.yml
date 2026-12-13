@@ -1,0 +1,57 @@
+name: Playground
+
+on:
+  pull_request:
+    paths:
+      - 'FuzzySharp/**'
+      - 'FuzzySharp.Playground/**'
+      - '.github/workflows/playground.yml'
+      - 'Directory.Build.props'
+      - 'build/**'
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish WebAssembly application
+        run: dotnet publish FuzzySharp.Playground/FuzzySharp.Playground.csproj -c Release -o publish -p:GeneratePackageOnBuild=false
+      - name: Set GitHub Pages base path
+        run: |
+          sed -i 's|<base href="/" />|<base href="/FuzzySharp/" />|' publish/wwwroot/index.html
+          grep -F '<base href="/FuzzySharp/" />' publish/wwwroot/index.html
+          touch publish/wwwroot/.nojekyll
+          test -f publish/wwwroot/_framework/blazor.webassembly.js
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/wwwroot
+
+  deploy:
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: fuzzysharp-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
