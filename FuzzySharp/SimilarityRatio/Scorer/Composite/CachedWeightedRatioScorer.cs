@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 using Raffinert.FuzzySharp.SimilarityRatio.Strategy;
 
@@ -13,12 +13,19 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
     private readonly ICachedStrategy _strategy;
     private readonly CachedDefaultRatioScorer _baseRatioScorer;
     private readonly string _input1;
-    private readonly CachedTokenSortScorer _tokenSortScorer;
-    private readonly CachedTokenSetScorer _tokenSetScorer;
+    // Built on first use: with the prepared query below, only inputs the span
+    // path declines (many tokens, long text, culture-equal distinct tokens) need them.
+    private CachedTokenSortScorer _tokenSortScorer;
+    private CachedTokenSetScorer _tokenSetScorer;
     // A query without whitespace is one token. Against a one-token candidate,
     // token sort and token set both reduce to the base ratio, which their 0.95
     // (and partial) scaling cannot exceed, as in WeightedRatioScorer.
     private readonly bool _input1IsSingleToken;
+#if NET6_0_OR_GREATER
+    // The query's tokens, split and sorted once; candidates then take the same
+    // single-pass token scoring as WeightedRatioScorer.
+    private readonly SpanTokenSet.PreparedQuery _preparedQuery;
+#endif
     private bool _disposed;
 
     public CachedWeightedRatioScorer(string input1)
@@ -27,9 +34,14 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
         _input1IsSingleToken = TokenSetScorerHelpers.IsRawSingleToken(input1);
         _strategy = new CachedDefaultRatioStrategy(input1);
         _baseRatioScorer = new CachedDefaultRatioScorer(_strategy);
-        _tokenSortScorer = new CachedTokenSortScorer(_input1);
-        _tokenSetScorer = new CachedTokenSetScorer(_input1);
+#if NET6_0_OR_GREATER
+        _preparedQuery = new SpanTokenSet.PreparedQuery(input1);
+#endif
     }
+
+    private CachedTokenSortScorer TokenSortScorer => _tokenSortScorer ??= new CachedTokenSortScorer(_input1);
+
+    private CachedTokenSetScorer TokenSetScorer => _tokenSetScorer ??= new CachedTokenSetScorer(_input1);
 
     public double Score(string input2)
     {
@@ -82,10 +94,14 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
                 return Math.Max(baseRatio, partial);
             if (prune && 100 * UnbaseScale * partialScale <= Math.Max(Math.Max(baseRatio, partial), scoreBound))
                 return Math.Max(baseRatio, partial);
-            double partialSor = _tokenSortScorer.Score(input2) * UnbaseScale * partialScale;
+#if NET6_0_OR_GREATER
+            if (_preparedQuery.TryWeighted(input2.AsSpan(), baseRatio, partial, partialScale, out double weighted))
+                return weighted;
+#endif
+            double partialSor = TokenSortScorer.Score(input2) * UnbaseScale * partialScale;
             if (partialSor >= Math.Max(baseRatio, Math.Max(partial, 100 * UnbaseScale * partialScale)))
                 return partialSor;
-            double partialSet = _tokenSetScorer.Score(input2) * UnbaseScale * partialScale;
+            double partialSet = TokenSetScorer.Score(input2) * UnbaseScale * partialScale;
 
             return Math.Max(baseRatio, Math.Max(partial, Math.Max(partialSor, partialSet)));
         }
@@ -94,10 +110,14 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
             return baseRatio;
         if (prune && MaxScaledScore <= Math.Max(baseRatio, scoreBound))
             return baseRatio;
-        double tokenSort = _tokenSortScorer.Score(input2) * UnbaseScale;
+#if NET6_0_OR_GREATER
+        if (_preparedQuery.TryWeighted(input2.AsSpan(), baseRatio, 0, 1, out double preparedScore))
+            return preparedScore;
+#endif
+        double tokenSort = TokenSortScorer.Score(input2) * UnbaseScale;
         if (tokenSort >= MaxScaledScore)
             return tokenSort;
-        double tokenSet = _tokenSetScorer.Score(input2) * UnbaseScale;
+        double tokenSet = TokenSetScorer.Score(input2) * UnbaseScale;
         return Math.Max(baseRatio, Math.Max(tokenSort, tokenSet));
     }
 
@@ -110,6 +130,6 @@ public sealed class CachedWeightedRatioScorer : ICachedRatioScorer
 
         _disposed = true;
         _strategy.Dispose();
-        _tokenSortScorer.Dispose();
+        _tokenSortScorer?.Dispose();
     }
 }

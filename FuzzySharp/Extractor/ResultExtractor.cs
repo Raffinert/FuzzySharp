@@ -1,4 +1,6 @@
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer;
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer.Composite;
+using Raffinert.FuzzySharp.SimilarityRatio.Scorer.StrategySensitive;
 using Raffinert.FuzzySharp.Utils;
 using System;
 using System.Collections.Generic;
@@ -12,6 +14,31 @@ public static partial class ResultExtractor
     {
         if (limit < 0)
             throw new ArgumentOutOfRangeException(nameof(limit), limit, "The limit must be non-negative.");
+    }
+
+    // Fewer choices than this do not pay for building a cached scorer.
+    private const int HoldQueryFrom = 3;
+
+    /// <summary>
+    /// A cached scorer for <paramref name="processedQuery"/> when
+    /// <paramref name="scorer"/> is one of the built-in scorers that has one,
+    /// so an extraction builds the query's pattern table (and, for weighted
+    /// ratio, its sorted tokens) once instead of once per choice. Cached and
+    /// stateless built-in scorers return the same scores. Null otherwise, or
+    /// when the choices are known to be too few to pay for it.
+    /// </summary>
+    private static ICachedRatioScorer HoldQuery<T>(IRatioScorer scorer, string processedQuery, IEnumerable<T> choices)
+    {
+        if (choices is IReadOnlyCollection<T> { Count: < HoldQueryFrom } ||
+            choices is ICollection<T> { Count: < HoldQueryFrom })
+            return null;
+
+        return scorer switch
+        {
+            DefaultRatioScorer => new CachedDefaultRatioScorer(processedQuery),
+            WeightedRatioScorer => new CachedWeightedRatioScorer(processedQuery),
+            _ => null
+        };
     }
 
     private static ExtractedResult<T> ExtractOneCore<T>(
@@ -122,9 +149,13 @@ public static partial class ResultExtractor
         var processedQuery = processor(query);
         var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
 
+        using var held = HoldQuery(scorer, processedQuery, choices);
         foreach (var choice in choices)
         {
-            double score = ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), cutoffBound);
+            var processed = processor(extractor(choice));
+            double score = held != null
+                ? ScoreCutoff.Score(held, processed, cutoffBound)
+                : ScoreCutoff.Score(scorer, processedQuery, processed, cutoffBound);
             if (score >= cutoff)
             {
                 yield return new ExtractedResult<T>(choice, score, index);
@@ -140,9 +171,13 @@ public static partial class ResultExtractor
         var processedQuery = processor(query);
         var cutoffBound = ScoreCutoff.InclusiveBound(cutoff);
 
+        using var held = HoldQuery(scorer, processedQuery, choices);
         foreach (var choice in choices)
         {
-            double score = ScoreCutoff.Score(scorer, processedQuery, processor(choice), cutoffBound);
+            var processed = processor(choice);
+            double score = held != null
+                ? ScoreCutoff.Score(held, processed, cutoffBound)
+                : ScoreCutoff.Score(scorer, processedQuery, processed, cutoffBound);
             if (score >= cutoff)
             {
                 yield return new ExtractedResult<string>(choice, score, index);
@@ -161,6 +196,9 @@ public static partial class ResultExtractor
     {
         processor ??= Process.DefaultStringProcessor;
         var processedQuery = processor(extractor(query));
+        using var held = HoldQuery(scorer, processedQuery, choices);
+        if (held != null)
+            return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(held, processor(extractor(choice)), bound), cutoff);
         return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), bound), cutoff);
     }
 
@@ -168,6 +206,9 @@ public static partial class ResultExtractor
     {
         processor ??= Process.DefaultStringProcessor;
         var processedQuery = processor(query);
+        using var held = HoldQuery(scorer, processedQuery, choices);
+        if (held != null)
+            return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(held, processor(choice), bound), cutoff);
         return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(choice), bound), cutoff);
     }
 
@@ -175,6 +216,9 @@ public static partial class ResultExtractor
     {
         processor ??= Process.DefaultStringProcessor;
         var processedQuery = processor(query);
+        using var held = HoldQuery(scorer, processedQuery, choices);
+        if (held != null)
+            return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(held, processor(extractor(choice)), bound), cutoff);
         return ExtractOneCore(choices, (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), bound), cutoff);
     }
 
@@ -215,7 +259,11 @@ public static partial class ResultExtractor
         IEnumerable<ExtractedResult<string>> ExtractTopIterator()
         {
             var processedQuery = processor(query);
-            foreach (var result in ExtractTopCore(choices, (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(choice), bound), limit, cutoff))
+            using var held = HoldQuery(scorer, processedQuery, choices);
+            Func<string, double, double> score = held != null
+                ? (choice, bound) => ScoreCutoff.Score(held, processor(choice), bound)
+                : (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(choice), bound);
+            foreach (var result in ExtractTopCore(choices, score, limit, cutoff))
             {
                 yield return result;
             }
@@ -234,7 +282,11 @@ public static partial class ResultExtractor
         IEnumerable<ExtractedResult<T>> ExtractTopIterator()
         {
             var processedQuery = processor(query);
-            foreach (var result in ExtractTopCore(choices, (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), bound), limit, cutoff))
+            using var held = HoldQuery(scorer, processedQuery, choices);
+            Func<T, double, double> score = held != null
+                ? (choice, bound) => ScoreCutoff.Score(held, processor(extractor(choice)), bound)
+                : (choice, bound) => ScoreCutoff.Score(scorer, processedQuery, processor(extractor(choice)), bound);
+            foreach (var result in ExtractTopCore(choices, score, limit, cutoff))
             {
                 yield return result;
             }

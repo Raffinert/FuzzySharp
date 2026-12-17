@@ -1,5 +1,17 @@
 ﻿# Changelog
 
+## v7.0.2
+
+*Faster extraction and score matrix with the built-in scorers*
+
+- `Process.ExtractOne`, `ExtractTop`, `ExtractSorted` and `ExtractAll` with the built-in `DefaultRatioScorer` or `WeightedRatioScorer` hold the processed query in a cached scorer for the whole call, so its pattern table (and, for weighted ratio, its sorted tokens) is built once instead of once per choice. Scores, indices and tie order are those of scoring every pair; a collection of fewer than three choices keeps the pairwise path.
+- `CachedWeightedRatioScorer` splits and sorts its query once and scores each candidate through the same single-pass token comparison as `WeightedRatioScorer`, instead of separate cached token-sort and token-set scorers that each split and sorted the candidate again; those are now built only for inputs the single pass declines. It is no longer slower than the stateless scorer.
+- Weighted token scoring no longer sorts the intersection and differences of two already sorted token lists again: each sort is a culture comparison per token.
+- `Ratio` with a cutoff (stateless and cached) tests the length bound with one division and computes the exact minimum LCS only for patterns longer than 128 characters, where it narrows the band; for shorter ones those divisions made each scored pair about 1.5 times slower.
+- `Process.Cdist` with `DefaultRatioScorer` packs two SIMD registers of queries per pass (independent recurrences fill each other's latency), adds 8-bit lanes for queries of up to 8 characters, reads its mask table without bounds checks, gathers LCS counts per block of 64 choices and turns each row into ratios a vector at a time, with bit-identical scores. A width class holding a single query scores it as a held row.
+- On the phrase corpus Lodestar.Fuzzy benchmarks against (`ExtractOne` over 1,000 phrases of 1–6 words; one P-core, tiering disabled): `Ratio` 42.0 → 28.7 µs, `WeightedRatio` 1,436 → ~1,000 µs (10,000 phrases: 7,187 → ~4,700 µs); `Cdist` with `Ratio` 18.8 → 12.4 µs at 50 × 50, 332 → 229 µs at 200 × 200 and 2,126 → ~1,270 µs at 500 × 500. The three-record extraction benchmarks: `ExtractOneBy` 4.13 → 2.03 µs, `ExtractAllBy` 4.31 → 3.89 µs, each allocating about 350 B more for the cached query scorer.
+- Token-based scorers still sort tokens by the current culture, as FuzzySharp always has, which costs ICU comparisons that RapidFuzz and Lodestar.Fuzzy (ordinal sorting) do not pay: on these phrases `WeightedRatio` is about 1.2–1.45 times faster with invariant globalization. Sorting ordinally would change scores, so it is not done here.
+
 ## v7.0.1
 
 *Faster Levenshtein distance and long-text LCS (Ratio, PartialRatio, WeightedRatio, Indel)*

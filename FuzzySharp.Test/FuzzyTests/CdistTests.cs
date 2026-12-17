@@ -57,6 +57,35 @@ public class CdistTests
         }
     }
 
+    // Each width class packs two registers of queries per group: 64 one-byte,
+    // 32 two-byte, 16 four-byte or 8 eight-byte lanes. Counts that fill both
+    // registers, spill into a second group, or leave a lone query (scored as a
+    // held row) must all give the scorer's cells.
+    [Theory]
+    [InlineData(5, 64)]
+    [InlineData(5, 65)]
+    [InlineData(12, 33)]
+    [InlineData(12, 1)]
+    [InlineData(25, 17)]
+    [InlineData(50, 9)]
+    [InlineData(64, 8)]
+    public void WidthClassGroups_EqualTheScorer(int queryLength, int queryCount)
+    {
+        var random = new Random(queryLength * 1000 + queryCount);
+        var q = Enumerable.Range(0, queryCount).Select(_ => Text(random, queryLength)).ToArray();
+        // 4 * k + 3 choices leave a tail after the vector conversion.
+        var c = Enumerable.Range(0, 259).Select(_ => Text(random, random.Next(0, 80))).ToArray();
+        var scorer = new DefaultRatioScorer();
+        foreach (double cutoff in new[] { 0, 40 })
+        {
+            var matrix = Process.Cdist(q, c, s => s, scorer, cutoff, 1);
+            for (int i = 0; i < q.Length; i++)
+                for (int j = 0; j < c.Length; j++)
+                    Assert.True(scorer.Score(q[i], c[j], cutoff) == matrix[i, j],
+                        $"[{i},{j}] '{q[i]}' vs '{c[j]}': {matrix[i, j]} != {scorer.Score(q[i], c[j], cutoff)}");
+        }
+    }
+
     [Fact]
     public void Defaults_AreRatioWithoutPreprocessing_AsInRapidFuzz()
     {

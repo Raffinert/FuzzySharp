@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Raffinert.FuzzySharp.PreProcess;
 using Raffinert.FuzzySharp.SimilarityRatio.Scorer;
 
@@ -12,13 +12,17 @@ internal class CachedDefaultRatioStrategy : ICachedStrategy
     public CachedDefaultRatioStrategy(string input1, Func<string, string> preprocessor = null)
     {
         preprocessor ??= StringPreprocessor.None;
-        _preprocessor = preprocessor;
-        _indel = new Indel(_preprocessor(input1));
+        // The identity is not called per candidate: a delegate call per choice
+        // is a visible share of a held short query.
+        _preprocessor = ReferenceEquals(preprocessor, StringPreprocessor.None) ? null : preprocessor;
+        _indel = new Indel(preprocessor(input1));
     }
+
+    private string Preprocess(string input) => _preprocessor == null ? input : _preprocessor(input);
 
     public double Calculate(string input2)
     {
-        var  processedInput2 = _preprocessor(input2);
+        var processedInput2 = Preprocess(input2);
         if (processedInput2.Length == 0)
         {
             return 0;
@@ -29,7 +33,7 @@ internal class CachedDefaultRatioStrategy : ICachedStrategy
 
     public double Calculate(string input2, double scoreCutoff)
     {
-        var processedInput2 = _preprocessor(input2);
+        var processedInput2 = Preprocess(input2);
         int len1 = _indel.SourceLength;
         int len2 = processedInput2.Length;
         // An empty side scores 0, as in Calculate(string).
@@ -38,12 +42,16 @@ internal class CachedDefaultRatioStrategy : ICachedStrategy
             return 0;
         }
 
-        int minLcs = ScoreCutoff.MinIndelRatioLcs(len1 + len2, scoreCutoff);
-        if (minLcs > Math.Min(len1, len2))
+        // As in DefaultRatioStrategy: the length bound first, and the exact
+        // minimum LCS only where it can narrow the band of a long query.
+        if (ScoreCutoff.IndelRatioUpperBound(len1, len2) < scoreCutoff)
         {
             return 0;
         }
 
+        int minLcs = ScoreCutoff.MinLcsCanNarrowBand(len1)
+            ? ScoreCutoff.MinIndelRatioLcs(len1 + len2, scoreCutoff)
+            : 0;
         return ScoreCutoff.Filter(100 * _indel.NormalizedSimilarityWith(processedInput2, minLcs), scoreCutoff);
     }
 
