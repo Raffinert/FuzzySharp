@@ -25,7 +25,7 @@ internal static class SpanTokenSet
         if (!Split(a, first, out int count1) || !Split(b, second, out int count2)) return false;
         count1 = Unique(first.Slice(0, count1), a);
         count2 = Unique(second.Slice(0, count2), b);
-        return TryScorePrepared(a, b, first.Slice(0, count1), second.Slice(0, count2), sorted: false, out score);
+        return TryScorePrepared(a, b, first.Slice(0, count1), second.Slice(0, count2), out score);
     }
 
     internal static bool TryWeighted(ReadOnlySpan<char> a, ReadOnlySpan<char> b,
@@ -39,50 +39,6 @@ internal static class SpanTokenSet
         first = first.Slice(0, count1);
         second = second.Slice(0, count2);
         if (!Sort(first, a)) return false;
-        return TryWeightedSorted(a, b, first, second, baseRatio, partial, scale, out score);
-    }
-
-    /// <summary>
-    /// A query split and sorted once, for scoring it against many candidates:
-    /// the culture-sensitive sort of its tokens is the costly part of a pair.
-    /// </summary>
-    internal sealed class PreparedQuery
-    {
-        private readonly string _text;
-        private readonly Token[] _sorted;
-
-        internal PreparedQuery(string text)
-        {
-            _text = text;
-            if (text.Length > MaximumCombinedLength) return;
-            Span<Token> tokens = stackalloc Token[16];
-            if (!Split(text.AsSpan(), tokens, out int count)) return;
-            tokens = tokens.Slice(0, count);
-            // A failed sort sends every pair to the fallback, as TryWeighted does.
-            if (!Sort(tokens, text.AsSpan())) return;
-            _sorted = tokens.ToArray();
-        }
-
-        /// <summary><see cref="TryWeighted(ReadOnlySpan{char}, ReadOnlySpan{char}, double, double, double, out double)"/> for this query.</summary>
-        internal bool TryWeighted(ReadOnlySpan<char> b, double baseRatio, double partial, double scale, out double score)
-        {
-            score = 0;
-            ReadOnlySpan<char> a = _text.AsSpan();
-            if (_sorted == null || b.Length > MaximumCombinedLength - a.Length) return false;
-            Span<Token> first = stackalloc Token[16];
-            Span<Token> second = stackalloc Token[16];
-            if (!Split(b, second, out int count2)) return false;
-            // Scoring rearranges the query's tokens in place, so it gets a copy.
-            _sorted.CopyTo(first);
-            return TryWeightedSorted(a, b, first.Slice(0, _sorted.Length), second.Slice(0, count2),
-                baseRatio, partial, scale, out score);
-        }
-    }
-
-    private static bool TryWeightedSorted(ReadOnlySpan<char> a, ReadOnlySpan<char> b,
-        Span<Token> first, Span<Token> second, double baseRatio, double partial, double scale, out double score)
-    {
-        score = 0;
         // A successful sort excludes distinct culture-equivalent tokens. Equal
         // multisets must therefore produce identical sorted strings, regardless
         // of input order, and both token branches have their maximum score.
@@ -99,7 +55,7 @@ internal static class SpanTokenSet
         // place. Culture-equivalent distinct tokens already took the fallback.
         first = first.Slice(0, Deduplicate(first, a));
         second = second.Slice(0, Deduplicate(second, b));
-        if (!TryScorePrepared(a, b, first, second, sorted: true, out double set)) return false;
+        if (!TryScorePrepared(a, b, first, second, out double set)) return false;
         score = Math.Max(best, Math.Max(sorted, set * .95 * scale));
         return true;
     }
@@ -144,14 +100,8 @@ internal static class SpanTokenSet
         return count;
     }
 
-    // With sorted, first and second were sorted successfully as a whole. A
-    // successful insertion sort meets each token's rightmost culture-equal
-    // predecessor and fails unless the two are ordinally equal, so equal-sorting
-    // tokens are identical; the intersection and differences, subsequences of
-    // the sorted lists, are then already sorted and would sort without a move
-    // or a failure. Skipping that sort saves a culture comparison per token.
     private static bool TryScorePrepared(ReadOnlySpan<char> a, ReadOnlySpan<char> b,
-        Span<Token> first, Span<Token> second, bool sorted, out double score)
+        Span<Token> first, Span<Token> second, out double score)
     {
         score = 0;
         int count1 = first.Length, count2 = second.Length;
@@ -173,8 +123,8 @@ internal static class SpanTokenSet
         for (int i = 0; i < count2; i++)
             if (!matched[i]) second[difference2++] = second[i];
         if (intersection != 0 && (difference1 == 0 || difference2 == 0)) { score = 100; return true; }
-        if (!sorted && (!Sort(common.Slice(0, intersection), a) || !Sort(first.Slice(0, difference1), a) ||
-            !Sort(second.Slice(0, difference2), b))) return false;
+        if (!Sort(common.Slice(0, intersection), a) || !Sort(first.Slice(0, difference1), a) ||
+            !Sort(second.Slice(0, difference2), b)) return false;
         score = Compare(a, b, common.Slice(0, intersection), first.Slice(0, difference1), second.Slice(0, difference2));
         return true;
     }
@@ -203,11 +153,11 @@ internal static class SpanTokenSet
     // culture comparison goes through ICU and costs tens of nanoseconds even
     // for short ASCII words. Measured on 3–6-word phrases, sorting one phrase's
     // tokens took 335 ns by culture against 144 ns ordinally, and WeightedRatio
-    // ran about 1.2–1.45x faster per pair with invariant globalization. An
-    // ordinal sort would change scores (case, accents, culture-specific order
-    // such as Danish "aa" or Hungarian digraphs), so it is a behavior change,
-    // not an optimization; meanwhile the comparisons are kept to a minimum:
-    // a held query is sorted once, and sorted lists are not sorted again.
+    // ran about 1.2–1.45x faster per pair with invariant globalization (setting
+    // CurrentCulture to InvariantCulture does not help: it still goes through
+    // ICU). An ordinal sort would change scores (case, accents, culture-specific
+    // order such as Danish "aa" or Hungarian digraphs), so it is a behavior
+    // change, not an optimization.
     private static bool Sort(Span<Token> tokens, ReadOnlySpan<char> source)
     {
         var comparer = CultureInfo.CurrentCulture.CompareInfo;
