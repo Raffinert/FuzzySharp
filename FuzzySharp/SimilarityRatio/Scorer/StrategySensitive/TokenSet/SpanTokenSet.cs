@@ -146,6 +146,18 @@ internal static class SpanTokenSet
         return true;
     }
 
+    // Tokens sort by CurrentCulture, as FuzzySharp always did (string.CompareTo),
+    // so scores keep their meaning for existing callers. This is the main reason
+    // token-based scorers (TokenSort, TokenSet, WeightedRatio) are slower than
+    // in RapidFuzz or Lodestar.Fuzzy, which sort ordinally: on .NET 5+ a
+    // culture comparison goes through ICU and costs tens of nanoseconds even
+    // for short ASCII words. Measured on 3–6-word phrases, sorting one phrase's
+    // tokens took 335 ns by culture against 144 ns ordinally, and WeightedRatio
+    // ran about 1.2–1.45x faster per pair with invariant globalization (setting
+    // CurrentCulture to InvariantCulture does not help: it still goes through
+    // ICU). An ordinal sort would change scores (case, accents, culture-specific
+    // order such as Danish "aa" or Hungarian digraphs), so it is a behavior
+    // change, not an optimization.
     private static bool Sort(Span<Token> tokens, ReadOnlySpan<char> source)
     {
         var comparer = CultureInfo.CurrentCulture.CompareInfo;

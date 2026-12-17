@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Runtime.CompilerServices;
 
 namespace Raffinert.FuzzySharp.SimilarityRatio.Scorer;
@@ -72,6 +72,12 @@ internal static class ScoreCutoff
         return 100 * (1 - minimumDistance / (double)maximum);
     }
 
+    /// <summary>
+    /// Whether a minimum LCS can narrow the banded LCS of a pattern of
+    /// <paramref name="patternLength"/> units: only patterns of three or more
+    /// words are banded (see <c>LongestCommonSubsequence.IsBandNarrower</c>).
+    /// </summary>
+    internal static bool MinLcsCanNarrowBand(int patternLength) => patternLength > 128;
     /// <summary>
     /// Smallest LCS length whose Indel ratio for strings of total length
     /// <paramref name="maximum"/> reaches <paramref name="scoreCutoff"/>,

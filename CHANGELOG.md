@@ -1,4 +1,12 @@
-﻿# Changelog
+# Changelog
+
+## v7.0.2
+
+*Faster score matrix and Ratio with a cutoff*
+
+- `Process.Cdist` with `DefaultRatioScorer` packs two SIMD registers of queries per pass (independent recurrences fill each other's latency), adds 8-bit lanes for queries of up to 8 characters, reads its mask table without bounds checks, gathers LCS counts per block of 64 choices and turns each row into ratios a vector at a time, with bit-identical scores. A width class holding a single query scores it as a held row. On the phrase corpus Lodestar.Fuzzy benchmarks against (one P-core, tiering disabled): 15.8 → 10.4 µs at 50 × 50, 288 → 200 µs at 200 × 200 and 1,615 → 1,060 µs at 500 × 500.
+- `Ratio` with a cutoff (stateless and cached, and so extraction, which passes its running best as the cutoff) tests the length bound with one division and computes the exact minimum LCS only for patterns longer than 128 characters, where it narrows the band; for shorter ones those divisions made each scored pair about 1.5 times slower. `CachedDefaultRatioScorer` without a preprocessor no longer calls the identity per candidate. `ExtractOne` with `Ratio` over 1,000 phrases: 37.2 → 33.4 µs stateless and 33.0 → 23.9 µs through a cached scorer.
+- Token-based scorers sort tokens by the current culture, as FuzzySharp always has, which costs ICU comparisons that RapidFuzz and Lodestar.Fuzzy (ordinal sorting) do not pay: on 3–6-word phrases `WeightedRatio` is about 1.2–1.45 times faster with invariant globalization (setting `CurrentCulture` to `InvariantCulture` does not help). Sorting ordinally would change scores, so it is not done here; the reason is recorded at `SpanTokenSet.Sort`.
 
 ## v7.0.1
 
